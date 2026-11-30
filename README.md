@@ -243,7 +243,7 @@ open ./dist/CodexUsageMenuBar.app
 zsh ./scripts/build-dmg.sh --local --arch universal
 ```
 
-공개용 `dist/UsageBar.dmg`를 만들려면 키체인의 Developer ID Application 인증서와 `notarytool` 프로필을 지정하세요. 서명, 공증, 티켓 검증을 통과한 이미지가 생성됩니다. [Apple 앱 패키징과 공증 안내](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+공개용 `dist/UsageBar.dmg`를 만들려면 키체인의 Developer ID Application 인증서와 `notarytool` 프로필을 지정하세요. 프로필은 `xcrun notarytool store-credentials`로 키체인에 만들 수 있습니다. 서명, 공증, 티켓 검증과 Gatekeeper 평가를 통과한 이미지가 생성됩니다. [Apple 앱 패키징과 공증 안내](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ```sh
 zsh ./scripts/build-dmg.sh --release \

@@ -93,6 +93,7 @@ if [[ "$mode" == --release ]]; then
   xcrun stapler staple "$candidate"
   xcrun stapler validate "$candidate"
   codesign --verify --strict "$candidate"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$candidate"
 fi
 
 hdiutil verify -quiet "$candidate"
