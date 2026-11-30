@@ -6,7 +6,7 @@
 
 macOS 메뉴바에서 Codex와 Claude Code의 남은 한도를 보고, 평소에 쓰는 AI 도구의 토큰 기록으로 고양이를 키웁니다.
 
-[**macOS 다운로드**](https://github.com/Harmon96/usagebar-for-codex/releases) · [처음 시작하기](#처음-시작하기) · [에이전트에 설치 맡기기](#에이전트에-설치-맡기기) · [바탕화면 고양이](#바탕화면-고양이)
+[**macOS용 DMG 다운로드 (프리뷰)**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg) · [설치 방법](#처음-시작하기) · [에이전트에 설치 맡기기](#에이전트에-설치-맡기기) · [바탕화면 고양이](#바탕화면-고양이)
 
 <p>
   <img src="./docs/screenshots/collection-home.png" width="250" alt="매일 쌓인 토큰으로 고등어 고양이를 키우는 UsageBar 홈 화면">
@@ -17,11 +17,13 @@ macOS 메뉴바에서 Codex와 Claude Code의 남은 한도를 보고, 평소에
 
 ## 처음 시작하기
 
-UsageBar는 macOS 15 이상에서 실행됩니다.
+macOS 15 이상에서 사용할 수 있습니다. 같은 DMG로 Apple Silicon과 Intel Mac에 설치할 수 있습니다.
 
-1. [GitHub 다운로드 페이지](https://github.com/Harmon96/usagebar-for-codex/releases)에서 최신 릴리스의 `UsageBar.dmg`를 받으세요. 공개된 DMG가 아직 없다면 [소스에서 빌드할 수 있습니다](#빌드-및-실행).
+1. [**UsageBar.dmg 받기**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg)
 2. DMG를 열고 **UsageBar**를 **응용 프로그램**으로 드래그하세요.
 3. **응용 프로그램 → UsageBar**를 실행하세요. 화면 오른쪽 위 메뉴바 아이콘을 클릭하면 고양이 수집이 열립니다.
+
+현재 배포본은 **Apple 미공증 프리뷰**입니다. macOS가 첫 실행을 차단하면 파일 출처를 확인한 뒤 Apple 안내에 따라 앱을 열 수 있는지 확인하세요. [Apple의 macOS 앱 실행 안내](https://support.apple.com/ko-kr/102445) · [프리뷰 릴리스 정보](https://github.com/Harmon96/usagebar-for-codex/releases/tag/v1.0.0-preview.1)
 
 업데이트할 때는 UsageBar를 종료한 뒤 새 DMG에서 앱을 복사하세요. 고양이 기록은 앱 밖의 Application Support 폴더에 저장됩니다.
 
@@ -32,7 +34,7 @@ UsageBar는 macOS 15 이상에서 실행됩니다.
 ```text
 이 Mac에 UsageBar를 설치하고, 제가 사용하는 Codex 또는 Claude Code를 연결해 주세요.
 
-1. macOS 15 이상인지 확인하고 `https://github.com/Harmon96/usagebar-for-codex/releases`에서 공개된 최신 릴리스의 `UsageBar.dmg`를 받으세요. DMG를 열고 `UsageBar.app`을 응용 프로그램에 설치해 실행해 주세요. 공개 DMG가 없다면 README의 **빌드 및 실행**을 따라 주세요. 기존 앱을 갱신할 때는 고양이 기록과 앱 설정을 보존해 주세요. macOS가 승인을 요청하면 제가 직접 확인할 수 있게 알려 주세요.
+1. macOS 15 이상인지 확인하고 `https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg`에서 프리뷰 DMG를 받으세요. DMG를 열고 `UsageBar.app`을 응용 프로그램에 설치해 실행해 주세요. 기존 앱을 갱신할 때는 고양이 기록과 앱 설정을 보존해 주세요. Apple 미공증 프리뷰라서 macOS가 실행을 차단하면 제가 직접 확인할 수 있게 알려 주세요.
 2. 화면 오른쪽 위 메뉴바에서 UsageBar를 클릭하고 **도구 연결 안내**를 여는 방법을 알려 주세요. 사용할 도구가 둘 중 무엇인지 모르면 한 번 물어봐 주세요.
 3. **Codex**는 `codex login status`로 확인하세요. 로그인 화면은 제가 직접 완료하겠습니다. 터미널에서만 CLI가 보이면 `command -v codex` 경로를 앱의 **CLI 경로 직접 지정**에서 적용하도록 안내해 주세요.
 4. **Claude Code**는 앱에서 복사한 연결 요청 또는 저장소 README의 **Claude Code 사용량 추가**를 따라 주세요. 기존 `~/.claude/settings.json`과 상태줄 출력이 계속 동작하도록 원래 명령과 옵션을 보존해 주세요. 계정 비밀번호, API 키, 토큰은 채팅에 요청하지 마세요.
