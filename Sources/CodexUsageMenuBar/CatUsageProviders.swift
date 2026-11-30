@@ -120,7 +120,7 @@ enum CatUsageProviders {
       var scan = CatProviderScan(provider: provider, since: since)
       scan.read(roots, custom: false)
       scan.read(customRoots, custom: true)
-      let samples = scan.samples.values.filter { $0.date >= since && $0.date <= now }
+      let samples = scan.samples.values.filter { $0.date <= now }
         .sorted { ($0.date, $0.id) < ($1.date, $1.id) }
       var notes: [String] = []
       if scan.skipped > 0 { notes.append("일부 기록을 읽지 못했습니다. (\(scan.skipped)개)") }
@@ -128,7 +128,7 @@ enum CatUsageProviders {
       switch provider {
       case .cursor: notes.append("로컬에 토큰 수가 남은 대화만 포함합니다.")
       case .kiro: notes.append("대화 바이트 길이로 토큰 수를 추정합니다.")
-      case .hermes: notes.append("세션 시작일에 집계한 세션 합계입니다.")
+      case .hermes: notes.append("이미 열린 세션은 처음 읽은 합계 이후 늘어난 토큰만 집계합니다.")
       default: break
       }
       return CatUsageBatch(samples: samples, status: notes.isEmpty ? nil : notes.joined(separator: " "))
@@ -257,7 +257,7 @@ struct CatProviderScan {
 
     guard !Task.isCancelled else { return }
     let signature = CatProviderFileSignature(url, provider: provider, database: database)
-    if let modified = signature.lastModified, modified < since { return }
+    if provider != .hermes, let modified = signature.lastModified, modified < since { return }
     guard FileManager.default.isReadableFile(atPath: url.path) else {
       skipped += 1
       return
@@ -329,7 +329,12 @@ struct CatProviderScan {
   }
 
   mutating func add(_ sample: CatUsageSample) {
-    guard sample.date >= since, !sample.id.isEmpty, sample.tokens > 0 else { return }
+    guard !sample.id.isEmpty else { return }
+    if provider == .hermes {
+      guard sample.tokens >= 0 else { return }
+    } else {
+      guard sample.date >= since, sample.tokens > 0 else { return }
+    }
     if let old = samples[sample.id], old.tokens >= sample.tokens { return }
     samples[sample.id] = sample
   }

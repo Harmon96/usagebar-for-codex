@@ -14,6 +14,9 @@ enum CatSaveError: LocalizedError {
 }
 
 final class CatDatabase {
+  private static let stateTable = "state (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL)"
+  private static let creditsTable = "credits (id TEXT PRIMARY KEY, tokens INTEGER NOT NULL)"
+  private static let costsTable = "credited_costs (id TEXT PRIMARY KEY, amount REAL, estimated INTEGER NOT NULL)"
   private let handle: OpaquePointer
 
   init(url: URL, create: Bool, readOnly: Bool = false) throws {
@@ -28,16 +31,11 @@ final class CatDatabase {
     sqlite3_exec(handle, "PRAGMA trusted_schema=OFF", nil, nil, nil)
     // Keep a single portable file for atomic replacement after validation.
     if create {
-      try execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL)")
-      try execute("CREATE TABLE IF NOT EXISTS credits (id TEXT PRIMARY KEY, tokens INTEGER NOT NULL)")
+      try execute("CREATE TABLE IF NOT EXISTS \(Self.stateTable)")
+      try execute("CREATE TABLE IF NOT EXISTS \(Self.creditsTable)")
     }
     if !readOnly {
-      try execute(
-        """
-        CREATE TABLE IF NOT EXISTS credited_costs (
-          id TEXT PRIMARY KEY, amount REAL, estimated INTEGER NOT NULL
-        )
-        """)
+      try execute("CREATE TABLE IF NOT EXISTS \(Self.costsTable)")
     }
   }
 
@@ -55,15 +53,59 @@ final class CatDatabase {
   }
 
   func load() throws -> CatCollectionState {
+    try checkIntegrity()
+    guard let snapshot = try currentState() else { throw CatSaveError.invalidSave }
+    let ledger = try statement("SELECT tokens FROM credits WHERE id = ''")
+    sqlite3_finalize(ledger)
+    return snapshot
+  }
+
+  func isEmptyBootstrap() throws -> Bool {
+    try checkIntegrity()
+    guard try pragmaValue("freelist_count") == 0, try pragmaValue("application_id") == 0,
+      try pragmaValue("user_version") == 0
+    else { return false }
+    // An interrupted first save can leave only a prefix of the empty tables created above.
+    let expected = [("state", Self.stateTable), ("credits", Self.creditsTable), ("credited_costs", Self.costsTable)]
+    let schema = try statement("SELECT name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY rowid")
+    defer { sqlite3_finalize(schema) }
+    var count = 0
+    while true {
+      switch sqlite3_step(schema) {
+      case SQLITE_DONE:
+        if count > 0 { return true }
+        return try pragmaValue("page_count") <= 1
+      case SQLITE_ROW:
+        guard expected.indices.contains(count), let name = sqlite3_column_text(schema, 0),
+          let sql = sqlite3_column_text(schema, 1)
+        else { return false }
+        let (table, definition) = expected[count]
+        let actualSQL = String(cString: sql).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+          .replacingOccurrences(of: "( ", with: "(").replacingOccurrences(of: " )", with: ")")
+        guard String(cString: name) == table, actualSQL == "CREATE TABLE \(definition)" else { return false }
+        let rows = try statement("SELECT 1 FROM \(table) LIMIT 1")
+        let status = sqlite3_step(rows)
+        sqlite3_finalize(rows)
+        guard status == SQLITE_DONE else { return false }
+        count += 1
+      default: throw CatSaveError.storage
+      }
+    }
+  }
+
+  private func checkIntegrity() throws {
     let check = try statement("PRAGMA quick_check")
     defer { sqlite3_finalize(check) }
     guard sqlite3_step(check) == SQLITE_ROW, let result = sqlite3_column_text(check, 0),
       String(cString: result) == "ok"
     else { throw CatSaveError.invalidSave }
-    guard let snapshot = try currentState() else { throw CatSaveError.invalidSave }
-    let ledger = try statement("SELECT tokens FROM credits WHERE id = ''")
-    sqlite3_finalize(ledger)
-    return snapshot
+  }
+
+  private func pragmaValue(_ name: String) throws -> Int64 {
+    let query = try statement("PRAGMA \(name)")
+    defer { sqlite3_finalize(query) }
+    guard sqlite3_step(query) == SQLITE_ROW else { throw CatSaveError.storage }
+    return sqlite3_column_int64(query, 0)
   }
 
   func currentState() throws -> CatCollectionState? {
@@ -96,10 +138,10 @@ final class CatDatabase {
     guard result == SQLITE_DONE else { throw CatSaveError.storage }
   }
 
-  func credit(id: String, total: Int64) throws -> Int64 {
+  func credit(id: String, total: Int64, startsAtObservation: Bool = false) throws -> Int64 {
     let read = try statement("SELECT tokens FROM credits WHERE id = ?")
     defer { sqlite3_finalize(read) }
-    let previous: Int64 = try id.withCString { text in
+    let previous: Int64? = try id.withCString { text in
       guard sqlite3_bind_text(read, 1, text, -1, nil) == SQLITE_OK else { throw CatSaveError.storage }
       defer {
         sqlite3_reset(read)
@@ -107,12 +149,14 @@ final class CatDatabase {
       }
       switch sqlite3_step(read) {
       case SQLITE_ROW: return sqlite3_column_int64(read, 0)
-      case SQLITE_DONE: return 0
+      case SQLITE_DONE: return nil
       default: throw CatSaveError.storage
       }
     }
-    guard previous >= 0 else { throw CatSaveError.invalidSave }
-    guard total > previous else { return 0 }
+    let oldTotal = previous ?? 0
+    guard oldTotal >= 0 else { throw CatSaveError.invalidSave }
+    let isBaseline = previous == nil && startsAtObservation
+    guard total >= 0, total > oldTotal || isBaseline else { return 0 }
     let write = try statement("INSERT INTO credits VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET tokens = excluded.tokens")
     defer { sqlite3_finalize(write) }
     let result = id.withCString { text in
@@ -125,7 +169,7 @@ final class CatDatabase {
       return result
     }
     guard result == SQLITE_DONE else { throw CatSaveError.storage }
-    return total - previous
+    return isBaseline ? 0 : total - oldTotal
   }
 
   func creditUsage(id: String, sample: CatUsageSample) throws -> (tokens: Int64, recorded: Double?, estimated: Double?)

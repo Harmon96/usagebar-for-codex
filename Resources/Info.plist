@@ -8,6 +8,8 @@
   <string>CodexUsageMenuBar</string>
   <key>CFBundleIdentifier</key>
   <string>app.usagebar.menubar</string>
+  <key>CFBundleIconFile</key>
+  <string>UsageBar.icns</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

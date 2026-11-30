@@ -139,6 +139,21 @@ struct CatProviderTests {
       INSERT INTO sessions VALUES ('h', \(sec), 20, 30, 15, 5, 1, NULL, 0.4);
       """)
     try await check(.hermes, "hermes.db", tokens: 71, cost: 0.4)
+    let hermes = root.appendingPathComponent("hermes.db")
+    try database(
+      "hermes.db",
+      "INSERT INTO sessions VALUES ('empty', \(sec - 100), 0, 0, 0, 0, 0, NULL, NULL);")
+    let activation = Date(timeIntervalSince1970: Double(sec + 1))
+    try FileManager.default.setAttributes([.modificationDate: since], ofItemAtPath: hermes.path)
+    let initialHermes = await CatUsageProviders.scan(.hermes, roots: [hermes], since: activation, now: now)
+    #expect(initialHermes.samples.map(\.id) == ["empty", "h"])
+    #expect(initialHermes.samples.map(\.tokens) == [0, 71])
+    try database("hermes.db", "UPDATE sessions SET input_tokens = 25 WHERE id = 'empty';")
+    try FileManager.default.setAttributes(
+      [.modificationDate: activation.addingTimeInterval(1)], ofItemAtPath: hermes.path)
+    let nextHermes = await CatUsageProviders.scan(.hermes, roots: [hermes], since: activation, now: now)
+    #expect(nextHermes.samples.map(\.id) == ["empty", "h"])
+    #expect(nextHermes.samples.map(\.tokens) == [25, 71])
 
     let tiny = #"{"input":10,"output":20,"cacheWrite":4,"cacheRead":6,"cost":{"total":0.5}}"#
     try database(

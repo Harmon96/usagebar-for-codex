@@ -342,9 +342,13 @@ enum RateLimitFetchError: LocalizedError, Sendable {
 // 설치된 Codex 앱 서버에서 사용량을 조회
 private enum CodexRateLimitClient {
   static func fetchUsage() async -> Result<CodexUsageSnapshot, RateLimitFetchError> {
-    await Task.detached(priority: .utility) {
+    let preferredPath = UserDefaults.standard.string(forKey: CodexCLI.executablePathPreferenceKey)
+    return await Task.detached(priority: .utility) {
       do {
-        return .success(try readUsage())
+        guard let cli = CodexCLI.resolve(preferredPath: preferredPath) else {
+          return .failure(RateLimitFetchError.codexExecutableNotFound)
+        }
+        return .success(try readUsage(using: cli))
       } catch let fetchError as RateLimitFetchError {
         return .failure(fetchError)
       } catch {
@@ -354,11 +358,11 @@ private enum CodexRateLimitClient {
   }
 
   // Codex 앱 서버 JSON-RPC 요청 실행
-  private static func readUsage() throws -> CodexUsageSnapshot {
+  private static func readUsage(using cli: CodexCLI) throws -> CodexUsageSnapshot {
     let appServerProcess = Process()
-    appServerProcess.executableURL = try resolveCodexExecutableURL()
+    appServerProcess.executableURL = cli.executable
     appServerProcess.arguments = ["app-server", "--stdio"]
-    appServerProcess.environment = processEnvironment()
+    appServerProcess.environment = cli.environment
 
     let standardInput = Pipe()
     let standardOutput = Pipe()
@@ -432,51 +436,6 @@ private enum CodexRateLimitClient {
       {"id":2,"method":"account/rateLimits/read","params":null}
       """
     return Data("\(initializeRequest)\n\(initializedNotification)\n\(rateLimitRequest)\n".utf8)
-  }
-
-  // 일반 설치 경로와 현재 PATH에서 Codex CLI 확인
-  private static func resolveCodexExecutableURL() throws -> URL {
-    let fileManager = FileManager.default
-    let homeDirectory = fileManager.homeDirectoryForCurrentUser
-    let pathCandidateURLs = (ProcessInfo.processInfo.environment["PATH"] ?? "")
-      .split(separator: ":")
-      .map { URL(fileURLWithPath: String($0), isDirectory: true).appending(path: "codex") }
-    let candidateURLs =
-      [
-        homeDirectory.appending(path: ".hermes/node/bin/codex"),
-        homeDirectory.appending(path: ".local/bin/codex"),
-        URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
-        URL(fileURLWithPath: "/usr/local/bin/codex"),
-      ] + pathCandidateURLs
-
-    var visitedPaths = Set<String>()
-    for candidateURL in candidateURLs {
-      let standardizedURL = candidateURL.standardizedFileURL
-      guard visitedPaths.insert(standardizedURL.path).inserted else {
-        continue
-      }
-      if fileManager.isExecutableFile(atPath: standardizedURL.path) {
-        return standardizedURL
-      }
-    }
-
-    throw RateLimitFetchError.codexExecutableNotFound
-  }
-
-  // Finder 실행 환경에서도 일반적인 Codex 설치 경로를 찾도록 PATH 구성
-  private static func processEnvironment() -> [String: String] {
-    let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
-    var environment = ProcessInfo.processInfo.environment
-    let defaultPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-    let commonBinaryDirectories = [
-      "\(homeDirectory)/.hermes/node/bin",
-      "\(homeDirectory)/.local/bin",
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
-    ]
-    environment["PATH"] = (commonBinaryDirectories + [defaultPath]).joined(separator: ":")
-    environment["HOME"] = homeDirectory
-    return environment
   }
 }
 
@@ -1029,6 +988,7 @@ private struct UsagePopoverView: View {
   let onToggleLaunchAtLogin: () -> Void
   let onOpenDashboard: () -> Void
   let onQuit: () -> Void
+  let onOpenSetup: () -> Void
 
   private var planDescription: String {
     guard let planType = usageStore.planType, !planType.isEmpty else {
@@ -1051,8 +1011,12 @@ private struct UsagePopoverView: View {
     VStack(spacing: 13) {
       header
       if !catStore.enabled {
-        Button("고양이 수집 시작") { catStore.setEnabled(true) }
-          .buttonStyle(.bordered)
+        Button(catStore.state.startedAt == nil ? "고양이 수집 시작" : "고양이 수집 다시 켜기") {
+          catStore.setEnabled(true)
+        }
+        .buttonStyle(.bordered)
+        Button("도구 연결 안내", action: onOpenSetup)
+          .buttonStyle(.borderless)
         if let error = catStore.error {
           Text(error).font(.caption).foregroundStyle(.secondary)
           Button("고양이 백업 복원") {
@@ -1062,6 +1026,10 @@ private struct UsagePopoverView: View {
               catStore.restore(from: url)
             }
           }
+        } else if catStore.state.startedAt != nil {
+          Text("다시 켜면 저장된 수집 기록에서 이어서 시작하고, 켠 뒤의 사용량부터 성장에 반영합니다.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
       }
       usageCard
@@ -1373,11 +1341,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var catScanTimer: Timer?
   private var catAnimationTimer: Timer?
   private var catFrame = 0
+  private var setupWindow: NSWindow?
   private var gaugeStateCancellable: AnyCancellable?
   private var appearanceObservation: NSKeyValueObservation?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
+    catStore.startOnFirstLaunch()
     configureStatusItem()
     configurePopover()
     observeUsageStore()
@@ -1448,11 +1418,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onSetClaudeUsageEnabled: { [weak self] in self?.claudeMenu.setEnabled($0) },
             onToggleLaunchAtLogin: { [weak self] in self?.toggleLaunchAtLogin() },
             onOpenDashboard: { NSWorkspace.shared.open(usageDashboardURL) },
-            onQuit: { NSApp.terminate(nil) }
+            onQuit: { NSApp.terminate(nil) },
+            onOpenSetup: { [weak self] in self?.showSetup() }
           )),
-        onToggleDesktop: { [weak self] in self?.catDesktop.toggle() }
+        onToggleDesktop: { [weak self] in self?.catDesktop.toggle() },
+        onOpenSetup: { [weak self] in self?.showSetup() }
       )
     )
+  }
+
+  private func showSetup() {
+    if usageStore.shouldRefreshOnMenuOpen { usageStore.refreshUsage() }
+    claudeMenu.refresh()
+    if setupWindow == nil {
+      let height = min(610, max(400, (NSScreen.main?.visibleFrame.height ?? 660) - 50))
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 410, height: height),
+        styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+      window.title = "UsageBar · 도구 연결"
+      window.minSize = NSSize(width: 360, height: 400)
+      window.isReleasedWhenClosed = false
+      window.contentViewController = NSHostingController(
+        rootView: UsageBarSetupContent(
+          usageStore: usageStore,
+          claudeMenu: claudeMenu,
+          onEnableClaude: { [weak self] in self?.enableClaudeFromSetup() },
+          onClose: { [weak window] in window?.close() }
+        ))
+      window.center()
+      setupWindow = window
+    }
+    usagePopover.performClose(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    setupWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  private func enableClaudeFromSetup() {
+    UserDefaults.standard.set(true, forKey: claudeUsageEnabledPreferenceKey)
+    claudeMenu.setEnabled(true)
+    catStore.setProvider(.claude, true)
   }
 
   // 사용량 변경을 메뉴바 게이지에 반영
@@ -1707,6 +1711,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       self.statusItem.isVisible = true
       self.redrawStatusItem()
+      self.catDesktop.repositionAfterDisplayChange()
     }
   }
 
@@ -1749,13 +1754,87 @@ private struct CatPopoverRoot: View {
   @ObservedObject var catStore: CatCollectionStore
   let usage: AnyView
   let onToggleDesktop: () -> Void
+  let onOpenSetup: () -> Void
 
   var body: some View {
     if catStore.enabled {
-      CatCollectionShell(store: catStore, usage: usage, onToggleDesktop: onToggleDesktop)
+      CatCollectionShell(
+        store: catStore, usage: usage, onToggleDesktop: onToggleDesktop, onOpenSetup: onOpenSetup)
     } else {
       usage
     }
+  }
+}
+
+@MainActor
+private struct UsageBarSetupContent: View {
+  @ObservedObject var usageStore: UsageStore
+  @ObservedObject var claudeMenu: ClaudeUsageMenu
+  @AppStorage(CodexCLI.executablePathPreferenceKey) private var codexExecutablePath = ""
+  @AppStorage(claudeUsageEnabledPreferenceKey) private var claudeEnabled = false
+  let onEnableClaude: () -> Void
+  let onClose: () -> Void
+
+  private var codexStatus: String {
+    if usageStore.isRefreshing { return "확인 중" }
+    switch usageStore.dataStatus {
+    case .loading: return "연결 대기 중"
+    case .unavailable: return usageStore.lastErrorMessage ?? "CLI 연결 확인 필요"
+    case .live:
+      guard let remaining = usageStore.remainingPercentage else { return "연결됨" }
+      return "연결됨 · \(usageStore.windowPresentation.period) \(remaining)% 남음"
+    case .stale: return usageStore.lastErrorMessage ?? "갱신 확인 필요"
+    }
+  }
+
+  private func setCodexExecutablePath(_ path: String?) -> Bool {
+    guard !usageStore.isRefreshing else { return false }
+    if let path {
+      guard let executable = CodexCLI.validatedExecutable(at: path) else { return false }
+      codexExecutablePath = executable.path
+    } else {
+      codexExecutablePath = ""
+    }
+    usageStore.refreshUsage()
+    return true
+  }
+
+  private var claudeStatus: String {
+    guard claudeEnabled else { return "메뉴바 표시 꺼짐" }
+    guard let snapshot = claudeMenu.snapshot?.active(at: .now), let window = snapshot.sevenDay ?? snapshot.fiveHour
+    else { return "상태줄에서 사용량을 기다리는 중" }
+    let period = snapshot.sevenDay == nil ? "5시간" : "주간"
+    return "연결됨 · \(period) \(window.remainingPercentage)% 남음"
+  }
+
+  private func copy(_ text: String) -> Bool {
+    let clipboard = NSPasteboard.general
+    clipboard.clearContents()
+    return clipboard.setString(text, forType: .string)
+  }
+
+  var body: some View {
+    UsageBarSetupView(
+      codexStatus: codexStatus, codexExecutablePath: codexExecutablePath,
+      isCodexRefreshing: usageStore.isRefreshing, claudeStatus: claudeStatus, claudeEnabled: claudeEnabled,
+      onSetCodexExecutablePath: setCodexExecutablePath,
+      onRefreshCodex: { usageStore.refreshUsage() },
+      onRefreshClaude: { claudeMenu.refresh() },
+      onEnableClaude: onEnableClaude,
+      onCopyClaudeCommand: {
+        guard let executable = Bundle.main.executableURL,
+          let settings = try? ClaudeUsageSnapshot.statusLineSettings(executable: executable)
+        else { return false }
+        return copy(settings)
+      },
+      onCopySetupRequest: {
+        guard let executable = Bundle.main.executableURL,
+          let request = try? UsageBarSetupRequest.text(executable: executable)
+        else { return false }
+        return copy(request)
+      },
+      onClose: onClose
+    )
   }
 }
 

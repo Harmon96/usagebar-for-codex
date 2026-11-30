@@ -36,6 +36,7 @@ struct CatCollectionShell: View {
   @ObservedObject var store: CatCollectionStore
   let usage: AnyView
   let onToggleDesktop: () -> Void
+  let onOpenSetup: () -> Void
   @State private var tab = CatTab.home
   @State private var usagePage = CatUsagePage.codex
 
@@ -95,6 +96,12 @@ struct CatCollectionShell: View {
       Label("고양이 수집", systemImage: "pawprint.fill")
         .font(.system(size: 15, weight: .semibold, design: .rounded))
       Spacer()
+      Button(action: onOpenSetup) {
+        Image(systemName: "questionmark.circle").frame(width: 18, height: 20)
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel("도구 연결 안내")
+      .help("도구 연결 안내")
       Label(store.state.coins.formatted(), systemImage: "circle.hexagongrid.fill")
         .font(.system(size: 12, weight: .semibold, design: .monospaced))
         .foregroundStyle(.secondary)
@@ -147,7 +154,10 @@ struct CatCollectionShell: View {
   @ViewBuilder
   private var content: some View {
     switch tab {
-    case .home: CatHomeView(store: store, onOpenCollection: { tab = .collection })
+    case .home:
+      CatHomeView(
+        store: store, onOpenCollection: { tab = .collection }, onOpenSetup: onOpenSetup,
+        onOpenSettings: { tab = .settings })
     case .usage, .collection: EmptyView()
     case .bag: CatBagView(store: store, onOpenShop: { tab = .shop })
     case .shop: CatShopView(store: store)
@@ -192,9 +202,17 @@ struct CatSpriteView: View {
 private struct CatHomeView: View {
   @ObservedObject var store: CatCollectionStore
   let onOpenCollection: () -> Void
+  let onOpenSetup: () -> Void
+  let onOpenSettings: () -> Void
+  @AppStorage(CatDesktopController.visibilityPreferenceKey) private var desktopVisible = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var active: CatPet? { store.state.pets.first { $0.id == store.state.activeID } }
+  private var active: CatPet? { store.state.active }
+
+  private var otherDesktopCat: CatPet? {
+    guard let cat = store.desktopCat, cat.id != active?.id else { return nil }
+    return cat
+  }
 
   private var title: String {
     switch store.state.phase {
@@ -213,11 +231,20 @@ private struct CatHomeView: View {
       CatCard {
         scene
         HStack(alignment: .firstTextBaseline) {
-          Text(active?.name ?? "새 고양이")
-            .font(.system(size: 19, weight: .semibold, design: .rounded))
-          Spacer()
           if let active {
-            Text(CatCatalog.kind(active.kindID)?.name ?? "").font(.caption).foregroundStyle(.secondary)
+            CatPetNameEditor(
+              store: store, pet: active, nameFont: .system(size: 19, weight: .semibold, design: .rounded)
+            )
+            .id(active.id)
+            .layoutPriority(1)
+            Spacer(minLength: 6)
+            Text(CatCatalog.kind(active.kindID)?.name ?? "")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          } else {
+            Text("새 고양이")
+              .font(.system(size: 19, weight: .semibold, design: .rounded))
           }
         }
         ProgressView(value: progress)
@@ -231,6 +258,18 @@ private struct CatHomeView: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
+      }
+      if let cat = otherDesktopCat {
+        CatCard {
+          Label(desktopVisible ? "바탕화면 고양이" : "바탕화면에 표시할 고양이", systemImage: "macwindow")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          CatPetNameEditor(store: store, pet: cat)
+            .id(cat.id)
+        }
+      }
+      if store.state.providers.isEmpty || store.state.pets.isEmpty {
+        trackingHelp
       }
       if store.scanning {
         ViewThatFits(in: .horizontal) {
@@ -257,6 +296,28 @@ private struct CatHomeView: View {
             .font(.caption)
         }
       }
+    }
+  }
+
+  private var trackingHelp: some View {
+    CatCard {
+      if store.state.providers.isEmpty {
+        Text("추적할 도구를 선택하면 새 사용 기록이 고양이 성장에 반영됩니다.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text("추적 중인 도구에서 새 응답을 받으면 토큰이 쌓입니다. 목표에 도달하면 상자가 열립니다.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        Button(action: onOpenSetup) {
+          Label("Codex·Claude Code 연결 안내", systemImage: "link")
+        }
+        .buttonStyle(.bordered)
+      }
+      Button("추적할 도구 설정", action: onOpenSettings)
+        .buttonStyle(.borderless)
     }
   }
 
@@ -463,7 +524,6 @@ private struct CatIndividualView: View {
   @ObservedObject var store: CatCollectionStore
   let pet: CatPet
   let kind: CatKind
-  @State private var editedName: String?
 
   var body: some View {
     CatCard {
@@ -474,30 +534,13 @@ private struct CatIndividualView: View {
           shiny: pet.shiny, size: 52
         )
         VStack(alignment: .leading, spacing: 4) {
-          if let editedName {
-            TextField(
-              "고양이 이름",
-              text: Binding(
-                get: { self.editedName ?? editedName }, set: { self.editedName = $0 }
-              )
-            )
-            .textFieldStyle(.roundedBorder)
-            .onSubmit(saveName)
-          } else {
-            Text(pet.name).font(.subheadline.bold())
-          }
+          CatPetNameEditor(store: store, pet: pet)
           Text([coatName, pet.personality, pet.shiny ? "반짝" : nil].compactMap { $0 }.joined(separator: " · "))
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         Spacer()
-        Button {
-          if editedName == nil { editedName = pet.name } else { saveName() }
-        } label: {
-          Image(systemName: editedName == nil ? "pencil" : "checkmark")
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(editedName == nil ? "이름 편집" : "이름 저장")
+
       }
       HStack {
         VStack(alignment: .leading, spacing: 2) {
@@ -520,10 +563,70 @@ private struct CatIndividualView: View {
 
   private var coatName: String? { kind.coats.indices.contains(pet.coat) ? kind.coats[pet.coat] : nil }
 
-  private func saveName() {
-    guard let name = editedName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return }
+}
+
+@MainActor
+private struct CatPetNameEditor: View {
+  let store: CatCollectionStore
+  let pet: CatPet
+  var nameFont: Font = .subheadline.bold()
+
+  @State private var draft: String?
+  @FocusState private var fieldFocused: Bool
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let draft {
+        TextField(
+          "고양이 이름",
+          text: Binding(
+            get: { self.draft ?? draft }, set: { self.draft = $0 }
+          )
+        )
+        .textFieldStyle(.roundedBorder)
+        .focused($fieldFocused)
+        .onAppear { fieldFocused = true }
+        .onSubmit(save)
+        .onExitCommand(perform: cancel)
+        Button(action: save) {
+          Image(systemName: "checkmark")
+        }
+        .accessibilityLabel("고양이 이름 저장")
+        .help("이름 저장")
+        .disabled(trimmedDraft.isEmpty)
+        Button(action: cancel) {
+          Image(systemName: "xmark")
+        }
+        .accessibilityLabel("고양이 이름 편집 취소")
+        .help("편집 취소")
+      } else {
+        Text(pet.name).font(nameFont).lineLimit(1)
+        Button {
+          draft = pet.name
+        } label: {
+          Image(systemName: "pencil")
+        }
+        .accessibilityLabel("고양이 이름 편집")
+        .help("이름 편집")
+      }
+    }
+    .buttonStyle(.borderless)
+  }
+
+  private var trimmedDraft: String {
+    draft?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+  }
+
+  private func save() {
+    let name = trimmedDraft
+    guard !name.isEmpty else { return }
     store.rename(pet.id, to: name)
-    editedName = nil
+    if store.error == nil { cancel() }
+  }
+
+  private func cancel() {
+    fieldFocused = false
+    draft = nil
   }
 }
 
@@ -691,6 +794,7 @@ private struct CatBagView: View {
 private struct CatSettingsView: View {
   @ObservedObject var store: CatCollectionStore
   let onToggleDesktop: () -> Void
+  @AppStorage(CatDesktopController.visibilityPreferenceKey) private var desktopVisible = false
   @State private var selectedProvider: CatProvider?
   @State private var confirmRestore = false
 
@@ -711,7 +815,7 @@ private struct CatSettingsView: View {
         Picker("상점 가격", selection: Binding(get: { store.state.prices }, set: { store.setPrices($0) })) {
           ForEach([50, 100, 200], id: \.self) { Text("\($0)%").tag($0) }
         }
-        Button("바탕화면 고양이 표시 전환", action: onToggleDesktop)
+        Button(desktopVisible ? "바탕화면 고양이 숨기기" : "바탕화면 고양이 표시", action: onToggleDesktop)
           .buttonStyle(.bordered)
         Button("수집 끄기") { store.setEnabled(false) }
           .buttonStyle(.bordered)
