@@ -1,9 +1,15 @@
 import AppKit
 
+enum CatDesktopPose: String, CaseIterable, Equatable, Sendable {
+  case idle, walking, grooming, rolling, chasing, carried, petted
+}
+
 // Each cell is one pixel of original artwork. Shapes and markings are rendered
 // directly from the catalog so every variant is available without a download.
 @MainActor
 enum CatArt {
+  static let carriedGrabPoint = CGPoint(x: 12.0 / 24, y: 5.0 / 24)
+
   private static let images: NSCache<NSString, NSImage> = {
     let cache = NSCache<NSString, NSImage>()
     cache.countLimit = 384
@@ -11,19 +17,83 @@ enum CatArt {
   }()
 
   static func image(
-    kind: CatKind?, coat: Int, adult: Bool, shiny: Bool, frame: Int = 0, size: CGFloat = 48
+    kind: CatKind?, coat: Int, adult: Bool, shiny: Bool, frame: Int = 0, size: CGFloat = 48,
+    pose: CatDesktopPose = .idle
   ) -> NSImage {
     let phase = frame & 3
     let coatIndex = min(max(0, coat), max(0, (kind?.artworkCoats.count ?? 1) - 1))
-    let key = "\(kind?.id ?? "box")/\(coatIndex)/\(adult)/\(shiny)/\(phase)/\(size)" as NSString
+    let style = kind == nil ? .idle : pose
+    let key = "\(kind?.id ?? "box")/\(coatIndex)/\(adult)/\(shiny)/\(phase)/\(size)/\(style.rawValue)" as NSString
     if let cached = images.object(forKey: key) { return cached }
 
     let sprites =
       kind.flatMap { kind -> PixelSprite? in
         guard kind.artworkCoats.indices.contains(coatIndex) else { return nil }
-        return renderCat(kind, coat: kind.artworkCoats[coatIndex], adult: adult, shiny: shiny, phase: phase)
+        let coat = kind.artworkCoats[coatIndex]
+        switch style {
+        case .idle, .grooming, .petted:
+          return renderCat(kind, coat: coat, adult: adult, shiny: shiny, phase: phase, pose: style)
+        case .walking, .chasing:
+          return renderStride(kind, coat: coat, adult: adult, shiny: shiny, phase: phase, chasing: style == .chasing)
+        case .rolling:
+          return renderRoll(kind, coat: coat, adult: adult, shiny: shiny, phase: phase)
+        case .carried:
+          return renderCarried(kind, coat: coat, adult: adult, shiny: shiny, phase: phase)
+        }
       } ?? renderBox(phase: phase)
     let image = sprites.image(size: size)
+    images.setObject(image, forKey: key)
+    return image
+  }
+
+  static func butterfly(frame: Int, size: CGFloat = 24) -> NSImage {
+    let phase = frame & 3
+    let key = "butterfly/\(phase)/\(size)" as NSString
+    if let cached = images.object(forKey: key) { return cached }
+    var wings = PixelSprite()
+    let inset = [0, 2, 1, 3][phase]
+    let top: [ClosedRange<Int>] = [2...5, 1...6, 0...6, 0...6, 1...6, 3...6]
+    let bottom: [ClosedRange<Int>] = [2...5, 1...5, 1...4, 2...3]
+    for (dx, mirror) in [(0, false), (23, true)] {
+      func wing(_ spans: [ClosedRange<Int>], y: Int, color: UInt32) {
+        for (row, span) in spans.enumerated() {
+          for column in span where column >= inset {
+            let offset = 5 + column
+            wings.set(mirror ? dx - offset : offset, y + row, color)
+          }
+        }
+      }
+      wing(top, y: 7 - phase % 2, color: 0xE9AA72)
+      wing(bottom, y: 12 - phase % 2, color: 0xBE7395)
+      let detail = 8 + inset
+      wings.set(mirror ? dx - detail : detail, 9 - phase % 2, 0xFFE6AA)
+      wings.set(mirror ? dx - detail : detail, 13 - phase % 2, 0xF4B6BA)
+    }
+    var sprite = PixelSprite()
+    sprite.stamp(wings, edged: outline)
+    sprite.rect(x: 11, y: 9 - phase % 2, width: 2, height: 6, color: 0x67516F)
+    sprite.set(10, 7 - phase % 2, outline)
+    sprite.set(13, 7 - phase % 2, outline)
+    sprite.set(9, 6 - phase % 2, outline)
+    sprite.set(14, 6 - phase % 2, outline)
+    let image = sprite.image(size: size)
+    images.setObject(image, forKey: key)
+    return image
+  }
+
+  static func ball(size: CGFloat) -> NSImage {
+    let key = "ball/\(size)" as NSString
+    if let cached = images.object(forKey: key) { return cached }
+
+    var round = PixelSprite()
+    let rows = [5...10, 3...12, 2...13, 1...14, 1...14] + Array(repeating: 0...15, count: 6)
+    round.rows(rows + rows.reversed(), x: 4, y: 1, color: 0xF68D5D)
+    round.tint(Rect(x: 4, y: 13, width: 16, height: 9), color: 0xC94D50)
+    round.rect(x: 8, y: 5, width: 6, height: 2, color: 0xFFE9B0)
+    round.rect(x: 7, y: 7, width: 4, height: 2, color: 0xFFC17A)
+    var sprite = PixelSprite()
+    sprite.stamp(round, edged: outline)
+    let image = sprite.image(size: size)
     images.setObject(image, forKey: key)
     return image
   }
@@ -32,17 +102,18 @@ enum CatArt {
   private static let glint: UInt32 = 0xFFF3BD
 
   private static func renderCat(
-    _ kind: CatKind, coat: CatCoat, adult: Bool, shiny: Bool, phase: Int
+    _ kind: CatKind, coat: CatCoat, adult: Bool, shiny: Bool, phase: Int, pose: CatDesktopPose
   ) -> PixelSprite {
     let traits = kind.traits
     let floating = kind.fantasy == .ghost ? 1 + phase / 3 : 0
-    let headY = (adult ? 4 : 7) + (traits.contains(.shortLegs) ? 1 : 0) - floating
-    let headX = traits.contains(.round) ? 3 : 4
-    let bodyY = (adult ? 10 : 13) - floating
-    let base = shiny ? mix(coat.color, with: 0xF3CCFF, weight: 35) : coat.color
-    let marks = shiny ? mix(coat.markings, with: 0xA48CDE, weight: 32) : coat.markings
-    let lighter = mix(base, with: 0xFFF3E3, weight: 42)
-    let shade = mix(base, with: 0x544967, weight: 30)
+    let grooming = pose == .grooming
+    let petted = pose == .petted
+    let licking = grooming && (phase == 1 || phase == 2)
+    let relaxed = petted ? 2 + phase % 2 : 0
+    let headY = (adult ? 4 : 7) + (traits.contains(.shortLegs) || licking ? 1 : 0) - floating + relaxed
+    let headX = (traits.contains(.round) || grooming ? 3 : 4)
+    let bodyY = (adult ? 10 : 13) - floating + (petted ? 1 : 0)
+    let (base, marks, lighter, shade) = colors(coat, shiny: shiny)
 
     var sprite = PixelSprite()
     sprite.rect(x: 4, y: 21, width: 15, height: 1, color: 0x9A879F)
@@ -100,8 +171,10 @@ enum CatArt {
       let pawY = 20
       let pawWide = traits.contains(.mittenPaws) ? 4 : 3
       let pawColor = coat.pattern == .gloves ? 0xF8EEE3 : lighter
-      body.rect(x: 5, y: pawY - (traits.contains(.shortLegs) ? 0 : 1), width: pawWide, height: 2, color: pawColor)
-      body.rect(x: 11, y: pawY, width: pawWide, height: 1, color: pawColor)
+      body.rect(
+        x: petted ? 4 : 5, y: pawY - (traits.contains(.shortLegs) || petted ? 0 : 1), width: pawWide,
+        height: petted ? 1 : 2, color: pawColor)
+      body.rect(x: petted ? 10 : 11, y: pawY, width: pawWide, height: 1, color: pawColor)
     }
     sprite.stamp(body, edged: outline)
 
@@ -124,14 +197,20 @@ enum CatArt {
       head.rect(x: headX + 4, y: headY + 1, width: 5, height: 1, color: shade)
       head.rect(x: headX + 5, y: headY + 2, width: 3, height: 1, color: shade)
     }
-    let blink = phase == 3
+    let blink = phase == 3 || licking
     for offset in [3, 8] {
       let eyeX = headX + offset
       let eyeY = headY + (traits.contains(.flatFace) ? 3 : 4)
-      head.rect(x: eyeX, y: eyeY, width: 2, height: blink ? 1 : 2, color: outline)
-      if !blink {
-        head.set(eyeX, eyeY + 1, coat.eyes)
-        head.set(eyeX + 1, eyeY, 0xFFF9E7)
+      if petted {
+        head.set(eyeX - 1, eyeY + 1, outline)
+        head.set(eyeX, eyeY, outline)
+        head.set(eyeX + 1, eyeY + 1, outline)
+      } else {
+        head.rect(x: eyeX, y: eyeY, width: 2, height: blink ? 1 : 2, color: outline)
+        if !blink {
+          head.set(eyeX, eyeY + 1, coat.eyes)
+          head.set(eyeX + 1, eyeY, 0xFFF9E7)
+        }
       }
     }
     let noseY = headY + (traits.contains(.flatFace) ? 4 : 5)
@@ -144,19 +223,281 @@ enum CatArt {
     head.set(headX + 10, headY + 6, blush)
     sprite.stamp(head, edged: outline)
 
-    if kind.fantasy == .mushroom {
-      var cap = PixelSprite()
-      cap.rows([2...6, 1...7, 0...8], x: headX + 2, y: headY - 3, color: marks)
-      cap.rect(x: headX + 2, y: headY, width: 9, height: 1, color: 0xEFE0C4)
-      cap.set(headX + 5, headY - 2, glint)
-      cap.set(headX + 8, headY - 1, 0xFCE4D0)
-      sprite.stamp(cap, edged: outline)
+    if grooming {
+      let reach = noseY + (licking ? 2 : 4)
+      var paw = PixelSprite()
+      paw.rows([1...2, 0...3, 0...2, 0...1], x: headX + 2, y: reach, color: base)
+      paw.rect(x: headX + 3, y: reach, width: 2, height: 2, color: lighter)
+      sprite.stamp(paw, edged: outline)
+      if licking {
+        sprite.set(headX + 6, noseY + 1, 0xDB7296)
+        sprite.set(headX + 6, noseY + 2, 0xF3A2BB)
+      }
     }
+    if kind.fantasy == .mushroom { paintMushroomCap(on: &sprite, x: headX + 2, y: headY - 3, color: marks) }
     if shiny {
       sprite.sparkle(x: phase == 1 ? 21 : 20, y: 4, color: glint)
       sprite.sparkle(x: 2, y: phase < 2 ? 16 : 15, color: 0xF1AFE5)
     }
+    if petted {
+      let heartY = 7 - phase * 2
+      var heart = PixelSprite()
+      heart.set(19, heartY, 0xEA8AAB)
+      heart.set(21, heartY, 0xEA8AAB)
+      heart.rows([0...4, 1...3, 2...2], x: 18, y: heartY + 1, color: 0xDC779B)
+      heart.set(19, heartY + 1, 0xF9C7D4)
+      sprite.stamp(heart, edged: 0xA96589)
+    }
     return sprite
+  }
+
+  private static func renderCarried(
+    _ kind: CatKind, coat: CatCoat, adult: Bool, shiny: Bool, phase: Int
+  ) -> PixelSprite {
+    let traits = kind.traits
+    let (base, marks, light, shade) = colors(coat, shiny: shiny)
+    let sway = [0, 1, 0, -1][phase]
+    let ghost = kind.fantasy == .ghost
+    let shoulderY = adult ? 7 : 8
+    let hipX = (adult ? 18 : 17) + sway
+    let hipY = adult ? 16 : 15
+    let shortLegs = traits.contains(.shortLegs)
+    let paw = coat.pattern == .gloves ? 0xF8EEE3 : light
+    var sprite = PixelSprite()
+    if let effect = kind.fantasy { paintAtmosphere(effect, phase: phase, color: marks, on: &sprite) }
+
+    var farSide = PixelSprite()
+    if traits.contains(.bobtail) {
+      farSide.rows([0...1, 0...2, 1...2], x: hipX + 1, y: hipY - 3, color: shade)
+    } else if !traits.contains(.tailless) {
+      farSide.rect(x: hipX + 1, y: hipY - 3, width: 3, height: 2, color: shade)
+      let tip = min(22, hipX + 3)
+      farSide.rect(x: tip, y: hipY - 2, width: 2, height: 4, color: base)
+      farSide.set(tip, hipY + 2, light)
+    }
+    if !ghost {
+      let farForePawY = shortLegs ? 13 : 15
+      farSide.rect(x: 8, y: 10, width: 2, height: farForePawY - 9, color: shade)
+      farSide.rect(x: 8, y: farForePawY, width: 2, height: 1, color: paw)
+      let farHindPawY = hipY + (shortLegs ? 2 : 4)
+      farSide.rect(x: hipX - 3, y: hipY - 1, width: 2, height: farHindPawY - hipY + 2, color: shade)
+      farSide.rect(x: hipX - 3, y: farHindPawY, width: 2, height: 1, color: paw)
+    }
+    sprite.stamp(farSide, edged: outline)
+
+    var torso = PixelSprite()
+    let spans: [ClosedRange<Int>] = [
+      1...5, 1...6, 2...7, 2...8, 3...9, 3...10, 4...11, 4...12, 5...12, 6...12, 7...11,
+    ]
+    for (row, span) in spans.prefix(adult ? 11 : 9).enumerated() {
+      let bend = row < 3 ? 0 : sway
+      torso.rows([span], x: 8 + bend, y: shoulderY + row, color: base)
+    }
+    torso.tint(Rect(x: 10, y: shoulderY + 2, width: 5, height: 4), color: light)
+    torso.tint(Rect(x: 10, y: hipY - 1, width: 12, height: 3), color: shade)
+    paintBodyMarkings(coat.pattern, on: &torso, y: shoulderY, marks: marks, light: light)
+    if traits.contains(.fluffy) {
+      torso.set(19 + sway, hipY - 3, base)
+      torso.set(13 + sway, hipY - 2, base)
+    }
+    sprite.stamp(torso, edged: outline)
+
+    if !ghost {
+      var nearLegs = PixelSprite()
+      let frontX = 11 + sway
+      let frontPawY = shortLegs ? 15 : (adult ? 17 : 16)
+      nearLegs.rect(x: frontX - 1, y: 11, width: 3, height: 3, color: base)
+      nearLegs.rect(x: frontX, y: 13, width: 2, height: frontPawY - 12, color: base)
+      nearLegs.rect(x: frontX, y: frontPawY, width: traits.contains(.mittenPaws) ? 3 : 2, height: 1, color: paw)
+      let hindPawY = hipY + (shortLegs ? 3 : 5)
+      nearLegs.rect(x: hipX - 1, y: hipY - 1, width: 3, height: 3, color: base)
+      nearLegs.rect(x: hipX, y: hipY + 1, width: 2, height: hindPawY - hipY, color: base)
+      nearLegs.rect(x: hipX, y: hindPawY, width: 2, height: 1, color: paw)
+      sprite.stamp(nearLegs, edged: outline)
+    }
+
+    var face = PixelSprite()
+    let faceX = 3
+    let faceY = 5
+    let faceRows: [ClosedRange<Int>] = [2...8, 1...9, 1...10, 0...10, 0...10, 1...9, 2...8, 4...8]
+    face.rows(faceRows, x: faceX, y: faceY, color: base)
+    face.tint(Rect(x: 5, y: 6, width: 6, height: 2), color: light)
+    face.tint(Rect(x: 5, y: 11, width: 9, height: 2), color: shade)
+    let inner = mix(base, with: 0xC67D99, weight: 56)
+    if traits.contains(.folded) {
+      face.rect(x: 4, y: 4, width: 3, height: 2, color: shade)
+      face.rect(x: 9, y: 4, width: 4, height: 2, color: base)
+      face.set(10, 5, inner)
+    } else {
+      face.rows([1...1, 0...2, 0...2], x: 4, y: 3, color: shade)
+      let tipY = traits.contains(.slender) || traits.contains(.tufted) ? 1 : 2
+      face.rows([0...0, 0...1, 0...2, 0...3], x: 9, y: tipY, color: base)
+      face.rect(x: 9, y: 4, width: 4, height: 2, color: base)
+      face.set(10, 4, inner)
+      if traits.contains(.curledEars) { face.set(9, tipY, nil) }
+      if traits.contains(.tufted) { face.set(8, tipY, outline) }
+    }
+    paintFaceMarkings(coat.pattern, on: &face, x: faceX, y: faceY, marks: marks)
+    face.set(5, 8, outline)
+    face.rect(x: 8, y: 8, width: 2, height: phase == 3 ? 1 : 2, color: outline)
+    if phase != 3 { face.set(8, 9, coat.eyes) }
+    face.set(3, 9, 0x944C67)
+    face.set(4, 10, light)
+    face.set(5, 11, light)
+    sprite.stamp(face, edged: outline)
+    if kind.fantasy == .mushroom { paintMushroomCap(on: &sprite, x: 4, y: 2, color: marks) }
+    if shiny { sprite.sparkle(x: 19, y: 5 + phase % 2, color: glint) }
+    return sprite
+  }
+
+  private static func renderStride(
+    _ kind: CatKind, coat: CatCoat, adult: Bool, shiny: Bool, phase: Int, chasing: Bool
+  ) -> PixelSprite {
+    let (base, marks, lighter, shade) = colors(coat, shiny: shiny)
+    let traits = kind.traits
+    let airborne = chasing && (phase == 1 || phase == 2)
+    let lift = (airborne ? 3 : 0) + (kind.fantasy == .ghost ? 1 : 0)
+    let headY = (adult ? 7 : 10) - lift + (phase == 3 ? 1 : 0)
+    let bodyY = (adult ? 11 : 13) - lift
+    let hip = adult ? 16 : 15
+    let pawsY = (traits.contains(.shortLegs) ? 18 : 20) - lift
+    var sprite = PixelSprite()
+    sprite.rect(x: 3, y: 22, width: 17, height: 1, color: 0xAA97AC)
+    if let effect = kind.fantasy { paintAtmosphere(effect, phase: phase, color: marks, on: &sprite) }
+
+    var tail = PixelSprite()
+    if traits.contains(.bobtail) {
+      tail.rows([1...2, 0...3, 0...2], x: hip + 3, y: bodyY, color: base)
+    } else if !traits.contains(.tailless) {
+      let tipY = bodyY - (airborne ? 3 : 6) + (phase % 2)
+      let tipColor = coat.pattern == .point || coat.pattern == .gloves ? marks : lighter
+      tail.rect(x: 21, y: tipY, width: 2, height: bodyY - tipY + 1, color: tipColor)
+      tail.rect(x: 19, y: bodyY - 1, width: 3, height: 3, color: base)
+      tail.rect(x: hip + 2, y: bodyY + 1, width: 4, height: 2, color: shade)
+    }
+    sprite.stamp(tail, edged: outline)
+
+    if kind.fantasy != .ghost {
+      let step = [1, 0, -1, 0][phase]
+      var rearLegs = PixelSprite()
+      rearLegs.rect(x: 8 - step, y: bodyY + 3, width: 2, height: max(0, pawsY - bodyY - 2), color: shade)
+      rearLegs.rect(x: hip - step, y: bodyY + 3, width: 2, height: max(0, pawsY - bodyY - 2), color: shade)
+      sprite.stamp(rearLegs, edged: outline)
+    }
+    var torso = PixelSprite()
+    let body: [ClosedRange<Int>] =
+      adult ? [2...10, 1...12, 0...12, 0...12, 0...11, 2...11] : [2...9, 1...10, 0...10, 0...10, 2...9]
+    torso.rows(body, x: 7, y: bodyY, color: base)
+    torso.tint(Rect(x: 7, y: bodyY + 4, width: 13, height: 3), color: shade)
+    torso.tint(Rect(x: 9, y: bodyY + 1, width: 6, height: 1), color: lighter)
+    if traits.contains(.fluffy) { torso.set(7, bodyY + 4, base) }
+    paintBodyMarkings(coat.pattern, on: &torso, y: bodyY, marks: marks, light: lighter)
+    if kind.fantasy != .ghost {
+      let stride = [1, -1, -2, 0][phase]
+      let front = airborne ? 4 : 7 + stride
+      let back = airborne ? hip + 3 : hip - stride
+      let pawColor = coat.pattern == .gloves ? 0xF8EEE3 : lighter
+      torso.rect(x: 7, y: bodyY + 3, width: 3, height: max(0, pawsY - bodyY - 3), color: base)
+      torso.rect(x: hip, y: bodyY + 3, width: 3, height: max(0, pawsY - bodyY - 3), color: base)
+      torso.rect(x: min(front, 7), y: pawsY - 1, width: abs(front - 7) + 2, height: 1, color: base)
+      torso.rect(x: min(back, hip), y: pawsY - 1, width: abs(back - hip) + 2, height: 1, color: base)
+      torso.rect(x: front, y: pawsY, width: traits.contains(.mittenPaws) ? 3 : 2, height: 1, color: pawColor)
+      torso.rect(x: back, y: pawsY, width: 2, height: 1, color: pawColor)
+    }
+    sprite.stamp(torso, edged: outline)
+
+    var head = PixelSprite()
+    head.rows([2...7, 1...8, 0...8, 0...9, 0...9, 1...8, 3...7], x: 2, y: headY, color: base)
+    head.tint(Rect(x: 4, y: headY + 1, width: 6, height: 2), color: lighter)
+    let inner = mix(base, with: 0xC67D99, weight: 56)
+    if traits.contains(.folded) {
+      head.rect(x: 6, y: headY - 1, width: 4, height: 2, color: base)
+      head.set(8, headY, inner)
+    } else {
+      head.rows([0...0, 0...1, 0...2], x: 4, y: headY - 2, color: shade)
+      let earY = headY - (traits.contains(.tufted) || traits.contains(.slender) ? 4 : 3)
+      head.rows([0...0, 0...1, 0...2], x: 7, y: earY, color: base)
+      head.rect(x: 7, y: earY + 2, width: 3, height: headY - earY - 1, color: base)
+      head.set(8, headY - 1, inner)
+    }
+    paintFaceMarkings(coat.pattern, on: &head, x: 1, y: headY, marks: marks)
+    head.set(2, headY + 4, 0x944C67)
+    head.set(3, headY + 5, lighter)
+    head.rect(x: 5, y: headY + 3, width: 2, height: phase == 3 && !chasing ? 1 : 2, color: outline)
+    if phase != 3 || chasing { head.set(5, headY + 4, coat.eyes) }
+    if traits.contains(.fluffy) { head.set(12, headY + 5, base) }
+    sprite.stamp(head, edged: outline)
+    if kind.fantasy == .mushroom { paintMushroomCap(on: &sprite, x: 3, y: headY - 4, color: marks) }
+    if shiny { sprite.sparkle(x: 20, y: 5 + phase % 2, color: glint) }
+    return sprite
+  }
+
+  private static func renderRoll(
+    _ kind: CatKind, coat: CatCoat, adult: Bool, shiny: Bool, phase: Int
+  ) -> PixelSprite {
+    let (base, marks, lighter, shade) = colors(coat, shiny: shiny)
+    let traits = kind.traits
+    let bellyUp = phase == 1 || phase == 2
+    var sprite = PixelSprite()
+    sprite.rect(x: 4, y: 22, width: 17, height: 1, color: 0xAA97AC)
+    if let effect = kind.fantasy { paintAtmosphere(effect, phase: phase, color: marks, on: &sprite) }
+    var body = PixelSprite()
+    let y = adult ? 13 : 15
+    body.rows([3...11, 2...13, 1...13, 0...14, 0...14, 1...13, 2...12], x: 6, y: y, color: base)
+    body.tint(Rect(x: 9, y: y + 5, width: 12, height: 3), color: shade)
+    paintBodyMarkings(coat.pattern, on: &body, y: y - 2, marks: marks, light: lighter)
+    if bellyUp {
+      body.tint(Rect(x: 10, y: y + 1, width: 7, height: 4), color: lighter)
+    }
+    if traits.contains(.bobtail) {
+      body.rect(x: 20, y: y + 2, width: 2, height: 2, color: marks)
+    } else if !traits.contains(.tailless) {
+      body.rect(x: 20, y: y + 1, width: 2, height: 4, color: shade)
+      body.rect(x: 21, y: y - 1, width: 2, height: 3, color: base)
+    }
+    if kind.fantasy != .ghost {
+      for x in [11, 13, 17, 19] {
+        let pawY = bellyUp ? y - (x.isMultiple(of: 3) ? 4 : 3) : y + 1
+        body.rect(x: x - phase / 3, y: pawY, width: 2, height: bellyUp ? 4 : 3, color: lighter)
+        body.set(x - phase / 3, pawY, 0xC984A1)
+      }
+    }
+    sprite.stamp(body, edged: outline)
+    var face = PixelSprite()
+    let faceY = y + (bellyUp ? 1 : -1)
+    face.rows([2...7, 1...8, 0...8, 0...8, 1...8, 2...7], x: 2, y: faceY, color: base)
+    face.tint(Rect(x: 3, y: faceY + 3, width: 7, height: 2), color: lighter)
+    if bellyUp {
+      face.rows([0...2, 0...1, 0...0], x: 3, y: faceY + 4, color: base)
+      face.rows([0...2, 1...2, 2...2], x: 7, y: faceY + 4, color: base)
+    } else {
+      face.rows([0...0, 0...1, 0...2], x: 3, y: faceY - 2, color: base)
+      face.rows([2...2, 1...2, 0...2], x: 7, y: faceY - 2, color: base)
+    }
+    paintFaceMarkings(coat.pattern, on: &face, x: 0, y: faceY - 2, marks: marks)
+    let eyeY = faceY + (bellyUp ? 4 : 2)
+    face.rect(x: 4, y: eyeY, width: 2, height: 1, color: outline)
+    face.rect(x: 8, y: eyeY, width: 2, height: 1, color: outline)
+    face.set(7, eyeY + (bellyUp ? -1 : 1), 0x944C67)
+    sprite.stamp(face, edged: outline)
+    if kind.fantasy == .mushroom { paintMushroomCap(on: &sprite, x: 2, y: faceY - 4, color: marks) }
+    if shiny { sprite.sparkle(x: 17 + phase % 2, y: 7, color: glint) }
+    return sprite
+  }
+
+  private static func colors(_ coat: CatCoat, shiny: Bool) -> (UInt32, UInt32, UInt32, UInt32) {
+    let base = shiny ? mix(coat.color, with: 0xF3CCFF, weight: 35) : coat.color
+    let marks = shiny ? mix(coat.markings, with: 0xA48CDE, weight: 32) : coat.markings
+    return (base, marks, mix(base, with: 0xFFF3E3, weight: 42), mix(base, with: 0x544967, weight: 30))
+  }
+
+  private static func paintMushroomCap(on sprite: inout PixelSprite, x: Int, y: Int, color: UInt32) {
+    var cap = PixelSprite()
+    cap.rows([2...6, 1...7, 0...8], x: x, y: y, color: color)
+    cap.rect(x: x, y: y + 3, width: 9, height: 1, color: 0xEFE0C4)
+    cap.set(x + 3, y + 1, glint)
+    cap.set(x + 6, y + 2, 0xFCE4D0)
+    sprite.stamp(cap, edged: outline)
   }
 
   private static func paintEars(

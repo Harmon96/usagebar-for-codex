@@ -6,6 +6,17 @@ import Testing
 struct ClaudeUsageSnapshotTests {
   private let receivedAt = Date(timeIntervalSince1970: 1_000)
 
+  @Test func setupJSONPreservesAQuotedExecutablePath() throws {
+    let path = #"/Applications/Harmon's "Usage Bar".app/Contents/MacOS/CodexUsageMenuBar"#
+    let executable = URL(fileURLWithPath: path)
+    let json = try ClaudeUsageSnapshot.statusLineSettings(executable: executable)
+    let settings = try JSONDecoder().decode([String: [String: String]].self, from: Data(json.utf8))
+    #expect(settings["statusLine"]?["type"] == "command")
+    #expect(
+      settings["statusLine"]?["command"]
+        == #"'/Applications/Harmon'\''s "Usage Bar".app/Contents/MacOS/CodexUsageMenuBar' --capture-claude-usage"#)
+  }
+
   @Test func readsBothWindowsAndDropsEachAtItsReset() throws {
     let input = Data(
       """

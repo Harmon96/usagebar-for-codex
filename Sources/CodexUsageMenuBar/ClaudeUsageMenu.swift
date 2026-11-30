@@ -96,10 +96,9 @@ private struct ClaudeUsagePopover: View {
       HStack {
         if let executable = Bundle.main.executableURL {
           Button(copiedCommand ? "복사됨" : "상태줄 명령 복사") {
-            let path = executable.path.replacingOccurrences(of: "'", with: "'\\''")
             NSPasteboard.general.clearContents()
             copiedCommand = NSPasteboard.general.setString(
-              "'\(path)' --capture-claude-usage", forType: .string
+              ClaudeUsageSnapshot.statusLineCommand(executable: executable), forType: .string
             )
           }
         }

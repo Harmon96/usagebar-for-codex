@@ -53,6 +53,18 @@ struct ClaudeUsageSnapshot: Codable, Equatable {
     return (try? JSONDecoder().decode(Self.self, from: data))?.active(at: .now)
   }
 
+  static func statusLineCommand(executable: URL) -> String {
+    let path = executable.path.replacingOccurrences(of: "'", with: "'\\''")
+    return "'\(path)' --capture-claude-usage"
+  }
+
+  static func statusLineSettings(executable: URL) throws -> String {
+    let settings = ["statusLine": ["type": "command", "command": statusLineCommand(executable: executable)]]
+    let encoded = try JSONSerialization.data(
+      withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    return String(decoding: encoded, as: UTF8.self)
+  }
+
   static func captureStatusLine() throws {
     guard let data = try FileHandle.standardInput.readToEnd(),
       let snapshot = try parse(data)

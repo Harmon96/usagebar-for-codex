@@ -100,9 +100,8 @@ extension CatProviderScan {
       """
       SELECT id, started_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
              reasoning_tokens, actual_cost_usd, estimated_cost_usd
-      FROM sessions WHERE started_at >= ?1
-      """,
-      since.timeIntervalSince1970
+      FROM sessions
+      """
     ) { row in
       guard let id = row.text(0), let date = date(row.number(1)) else { return nil }
       let tokens = (2...6).reduce(Int64(0)) { $0 + row.count(Int32($1)) }

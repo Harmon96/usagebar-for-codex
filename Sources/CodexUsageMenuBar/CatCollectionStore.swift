@@ -111,6 +111,17 @@ struct CatCollectionState: Codable {
   var target: Int64 { target(for: phase) }
   var active: CatPet? { pets.first { $0.id == activeID } }
 
+  mutating func enable(at date: Date, includeClaude: Bool) {
+    enabled = true
+    if startedAt == nil {
+      startedAt = date
+      if includeClaude { providers.insert(.claude) }
+    }
+    for provider in providers {
+      providerStart[provider.rawValue] = date
+    }
+  }
+
   func target(for phase: CatPhase) -> Int64 {
     let base: Int64
     switch phase {
@@ -219,6 +230,8 @@ final class CatCollectionStore: ObservableObject {
     return state.active
   }
 
+  var desktopCat: CatPet? { displayedCat ?? state.pets.last }
+
   var displayedCatIsAdult: Bool {
     guard let cat = displayedCat else { return false }
     return cat.isAdult || (cat.id == state.activeID && state.phase == .adult)
@@ -231,30 +244,42 @@ final class CatCollectionStore: ObservableObject {
     self.directory = directory
     let active = directory.appending(path: "collection.sqlite")
     guard FileManager.default.fileExists(atPath: active.path) else { return }
+    let create: Bool
     do {
-      let stored = try CatDatabase(url: active, create: false)
+      let stored = try CatDatabase(url: active, create: false, readOnly: true)
       state = try stored.load()
-      database = stored
+      create = false
     } catch {
       recoverNewestBackup()
+      guard database == nil, let stored = try? CatDatabase(url: active, create: false, readOnly: true),
+        (try? stored.isEmptyBootstrap()) == true
+      else { return }
+      create = true
+    }
+    do {
+      database = try CatDatabase(url: active, create: create)
+      error = nil
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  func startOnFirstLaunch(at date: Date = .now) {
+    guard state.startedAt == nil, error == nil else { return }
+    update { draft in
+      guard draft.startedAt == nil else { return }
+      draft.enable(at: date, includeClaude: UserDefaults.standard.bool(forKey: claudeUsageEnabledPreferenceKey))
     }
   }
 
   func setEnabled(_ value: Bool) {
     guard state.enabled != value else { return }
     if update({ draft in
-      draft.enabled = value
+      guard draft.enabled != value else { return }
       if value {
-        let date = Date()
-        if draft.startedAt == nil {
-          draft.startedAt = date
-          if UserDefaults.standard.bool(forKey: claudeUsageEnabledPreferenceKey) {
-            draft.providers.insert(.claude)
-          }
-        }
-        for provider in draft.providers {
-          draft.providerStart[provider.rawValue] = date
-        }
+        draft.enable(at: .now, includeClaude: UserDefaults.standard.bool(forKey: claudeUsageEnabledPreferenceKey))
+      } else {
+        draft.enabled = false
       }
     }) {
       resetScan()
@@ -459,16 +484,26 @@ final class CatCollectionStore: ObservableObject {
       var growth: Int64 = 0
       for provider in CatProvider.allCases {
         guard draft.providers.contains(provider), let batch = batches[provider],
-          let started = draft.providerStart[provider.rawValue]
+          let started = draft.providerStart[provider.rawValue], started <= now
         else { continue }
         draft.statuses[provider.rawValue] = batch.status
-        for sample in batch.samples where sample.date >= started && sample.date <= now {
-          guard (1...100_000_000_000).contains(sample.tokens), !sample.id.isEmpty else { continue }
+        for sample in batch.samples where sample.date <= now {
+          let existingHermesSession = provider == .hermes && sample.date < started
+          guard existingHermesSession || sample.date >= started, !sample.id.isEmpty,
+            ((existingHermesSession ? 0 : 1)...100_000_000_000).contains(sample.tokens)
+          else { continue }
           let hash = SHA256.hash(data: Data(sample.id.utf8)).description
-          let credit = try disk.creditUsage(id: provider.rawValue + ":" + hash, sample: sample)
+          let credit: (tokens: Int64, recorded: Double?, estimated: Double?)
+          if existingHermesSession {
+            // The initial observation may include usage from before this opt-in.
+            let id = "hermes-since:\(started.timeIntervalSinceReferenceDate):\(hash)"
+            credit = (try disk.credit(id: id, total: sample.tokens, startsAtObservation: true), nil, nil)
+          } else {
+            credit = try disk.creditUsage(id: provider.rawValue + ":" + hash, sample: sample)
+          }
           guard credit.tokens > 0 || credit.recorded != nil || credit.estimated != nil else { continue }
           growth += credit.tokens
-          let day = calendar.startOfDay(for: sample.date)
+          let day = calendar.startOfDay(for: existingHermesSession ? now : sample.date)
           guard day >= cutoff else { continue }
           let entry = CatUsageDay(date: day, provider: provider, tokens: 0, estimatedTokens: 0)
           var totals = daily[entry.id] ?? entry
@@ -524,9 +559,20 @@ final class CatCollectionStore: ObservableObject {
   private func prepareDatabase() throws -> CatDatabase {
     if let database { return database }
     let location = directory.appending(path: "collection.sqlite")
-    guard !FileManager.default.fileExists(atPath: location.path) else { throw CatSaveError.invalidSave }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let disk = try CatDatabase(url: location, create: true)
+    let create: Bool
+    if FileManager.default.fileExists(atPath: location.path) {
+      let stored = try CatDatabase(url: location, create: false, readOnly: true)
+      if (try? stored.load()) != nil {
+        create = false
+      } else {
+        guard try stored.isEmptyBootstrap() else { throw CatSaveError.invalidSave }
+        create = true
+      }
+    } else {
+      create = true
+    }
+    let disk = try CatDatabase(url: location, create: create)
     database = disk
     return disk
   }
