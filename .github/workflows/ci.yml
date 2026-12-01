@@ -35,12 +35,22 @@ jobs:
         run: swift test --configuration debug
 
       - name: Build Universal macOS installation image
-        run: zsh ./scripts/build-dmg.sh --local --arch universal
+        run: zsh ./scripts/build-dmg.sh --local --arch universal --build-number "$GITHUB_RUN_NUMBER"
 
       - name: Test disk image and publication checks
         run: |
           zsh Tests/Distribution/verify-dmg.sh dist/UsageBar-local.dmg
           bash Tests/Distribution/publish-release.sh
+
+      - name: Test first install and upgrade from the public preview
+        env:
+          PREVIOUS_URL: https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg
+          PREVIOUS_SHA256: bdd1c91bea1412580a0b40f6b81e766fe55d8e9d7b7c91230f9a7b5880b46203
+        run: |
+          previous="$RUNNER_TEMP/UsageBar-preview.1.dmg"
+          curl -qfsSL --retry 3 "$PREVIOUS_URL" -o "$previous"
+          printf '%s  %s\n' "$PREVIOUS_SHA256" "$previous" | shasum -a 256 -c -
+          bash Tests/Distribution/smoke-installed-app.sh dist/UsageBar-local.dmg "$previous"
 
       - name: Record the image tested on Apple Silicon
         id: hash
