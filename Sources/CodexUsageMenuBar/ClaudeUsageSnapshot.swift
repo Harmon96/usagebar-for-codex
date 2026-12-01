@@ -49,8 +49,12 @@ struct ClaudeUsageSnapshot: Codable, Equatable {
   }
 
   static func readCache() -> Self? {
-    guard let data = try? Data(contentsOf: cacheURL) else { return nil }
-    return (try? JSONDecoder().decode(Self.self, from: data))?.active(at: .now)
+    readLastCapture()?.active(at: .now)
+  }
+
+  static func readLastCapture(at url: URL = cacheURL) -> Self? {
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
   }
 
   static func statusLineCommand(executable: URL) -> String {
@@ -66,15 +70,36 @@ struct ClaudeUsageSnapshot: Codable, Equatable {
   }
 
   static func captureStatusLine() throws {
-    guard let data = try FileHandle.standardInput.readToEnd(),
-      let snapshot = try parse(data)
-    else { return }
+    guard let data = try FileHandle.standardInput.readToEnd() else { return }
+    try storeStatusLine(data, to: cacheURL, receivedAt: .now)
+  }
 
-    let url = cacheURL
+  static func storeStatusLine(_ data: Data, to url: URL, receivedAt: Date) throws {
+    guard let snapshot = try parse(data, receivedAt: receivedAt) else { return }
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700]
     )
     try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+  }
+}
+
+enum ClaudeUsageConnectionCheck: Equatable {
+  case notStarted
+  case awaitingCapture
+  case verified
+
+  init(startedAt: Date?, snapshot: ClaudeUsageSnapshot?, now: Date = .now) {
+    guard let startedAt else {
+      self = .notStarted
+      return
+    }
+    guard let snapshot, snapshot.receivedAt > startedAt, snapshot.receivedAt <= now,
+      snapshot.active(at: now) != nil
+    else {
+      self = .awaitingCapture
+      return
+    }
+    self = .verified
   }
 }

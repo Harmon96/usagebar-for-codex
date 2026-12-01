@@ -17,7 +17,21 @@ final class CatDatabase {
   private static let stateTable = "state (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL)"
   private static let creditsTable = "credits (id TEXT PRIMARY KEY, tokens INTEGER NOT NULL)"
   private static let costsTable = "credited_costs (id TEXT PRIMARY KEY, amount REAL, estimated INTEGER NOT NULL)"
+  private static let schema = [("state", stateTable), ("credits", creditsTable), ("credited_costs", costsTable)]
+  // Swift does not import the compound SQLITE_IOERR_VNODE macro from sqlite3.h.
+  private static let sqliteIOErrorVNode = SQLITE_IOERR | (27 << 8)
+  private enum LedgerQuery: String {
+    case readTokens = "SELECT tokens FROM credits WHERE id = ?"
+    case writeTokens = "INSERT INTO credits VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET tokens = excluded.tokens"
+    case readCost = "SELECT amount, estimated FROM credited_costs WHERE id = ?"
+    case writeCost = """
+      INSERT INTO credited_costs VALUES(?1, ?2, ?3)
+      ON CONFLICT(id) DO UPDATE SET amount = excluded.amount, estimated = excluded.estimated
+      """
+  }
+
   private let handle: OpaquePointer
+  private var ledgerStatements: [LedgerQuery: OpaquePointer] = [:]
 
   init(url: URL, create: Bool, readOnly: Bool = false) throws {
     var pointer: OpaquePointer?
@@ -39,7 +53,22 @@ final class CatDatabase {
     }
   }
 
-  deinit { sqlite3_close(handle) }
+  deinit {
+    for statement in ledgerStatements.values { sqlite3_finalize(statement) }
+    sqlite3_close(handle)
+  }
+
+  func dataVersion() throws -> Int64 { try pragmaValue("data_version") }
+
+  func fileWasReplaced() throws -> Bool {
+    var moved: Int32 = 0
+    switch sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &moved) {
+    case SQLITE_OK: return moved != 0
+    // macOS can return this error when the original vnode was replaced.
+    case Self.sqliteIOErrorVNode: return true
+    default: throw CatSaveError.storage
+    }
+  }
 
   func transaction(_ body: () throws -> Void) throws {
     try execute("BEGIN IMMEDIATE")
@@ -54,10 +83,44 @@ final class CatDatabase {
 
   func load() throws -> CatCollectionState {
     try checkIntegrity()
+    let tableCount = try countKnownTables()
+    guard tableCount >= 2 else { throw CatSaveError.invalidSave }
     guard let snapshot = try currentState() else { throw CatSaveError.invalidSave }
-    let ledger = try statement("SELECT tokens FROM credits WHERE id = ''")
-    sqlite3_finalize(ledger)
+    try validateLedgerRows(
+      """
+      SELECT 1 FROM credits
+      WHERE typeof(id) != 'text' OR length(id) = 0 OR typeof(tokens) != 'integer' OR tokens < 0
+      LIMIT 1
+      """)
+    // Saves from before cost tracking only have the state and token ledger.
+    if tableCount == Self.schema.count {
+      try validateLedgerRows(
+        """
+        SELECT 1 FROM credited_costs
+        WHERE typeof(id) != 'text' OR length(id) = 0
+           OR (amount IS NOT NULL AND (typeof(amount) NOT IN ('real', 'integer')
+             OR amount < 0 OR amount > 1.7976931348623157e308))
+           OR typeof(estimated) != 'integer' OR estimated NOT IN (0, 1)
+        LIMIT 1
+        """)
+    }
     return snapshot
+  }
+
+  private func validateLedgerRows(_ sql: String) throws {
+    let invalidRows = try statement(sql)
+    defer { sqlite3_finalize(invalidRows) }
+    guard sqlite3_step(invalidRows) == SQLITE_DONE else { throw CatSaveError.invalidSave }
+  }
+
+  func hasCredits() throws -> Bool {
+    let ledger = try statement("SELECT 1 FROM credits LIMIT 1")
+    defer { sqlite3_finalize(ledger) }
+    switch sqlite3_step(ledger) {
+    case SQLITE_ROW: return true
+    case SQLITE_DONE: return false
+    default: throw CatSaveError.storage
+    }
   }
 
   func isEmptyBootstrap() throws -> Bool {
@@ -66,27 +129,35 @@ final class CatDatabase {
       try pragmaValue("user_version") == 0
     else { return false }
     // An interrupted first save can leave only a prefix of the empty tables created above.
-    let expected = [("state", Self.stateTable), ("credits", Self.creditsTable), ("credited_costs", Self.costsTable)]
+    let tableCount = try countKnownTables()
+    if tableCount == 0 { return try pragmaValue("page_count") <= 1 }
+    for (table, _) in Self.schema.prefix(tableCount) {
+      let rows = try statement("SELECT 1 FROM \(table) LIMIT 1")
+      let status = sqlite3_step(rows)
+      sqlite3_finalize(rows)
+      guard status == SQLITE_DONE else { return false }
+    }
+    return true
+  }
+
+  private func countKnownTables() throws -> Int {
+    // Reject added constraints, indexes and triggers that can make a write fail even when existing rows are valid.
     let schema = try statement("SELECT name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY rowid")
     defer { sqlite3_finalize(schema) }
     var count = 0
     while true {
       switch sqlite3_step(schema) {
-      case SQLITE_DONE:
-        if count > 0 { return true }
-        return try pragmaValue("page_count") <= 1
+      case SQLITE_DONE: return count
       case SQLITE_ROW:
-        guard expected.indices.contains(count), let name = sqlite3_column_text(schema, 0),
+        guard Self.schema.indices.contains(count), let name = sqlite3_column_text(schema, 0),
           let sql = sqlite3_column_text(schema, 1)
-        else { return false }
-        let (table, definition) = expected[count]
+        else { throw CatSaveError.invalidSave }
+        let (table, definition) = Self.schema[count]
         let actualSQL = String(cString: sql).split(whereSeparator: \.isWhitespace).joined(separator: " ")
           .replacingOccurrences(of: "( ", with: "(").replacingOccurrences(of: " )", with: ")")
-        guard String(cString: name) == table, actualSQL == "CREATE TABLE \(definition)" else { return false }
-        let rows = try statement("SELECT 1 FROM \(table) LIMIT 1")
-        let status = sqlite3_step(rows)
-        sqlite3_finalize(rows)
-        guard status == SQLITE_DONE else { return false }
+        guard String(cString: name) == table, actualSQL == "CREATE TABLE \(definition)" else {
+          throw CatSaveError.invalidSave
+        }
         count += 1
       default: throw CatSaveError.storage
       }
@@ -138,89 +209,85 @@ final class CatDatabase {
     guard result == SQLITE_DONE else { throw CatSaveError.storage }
   }
 
-  func credit(id: String, total: Int64, startsAtObservation: Bool = false) throws -> Int64 {
-    let read = try statement("SELECT tokens FROM credits WHERE id = ?")
-    defer { sqlite3_finalize(read) }
-    let previous: Int64? = try id.withCString { text in
-      guard sqlite3_bind_text(read, 1, text, -1, nil) == SQLITE_OK else { throw CatSaveError.storage }
-      defer {
-        sqlite3_reset(read)
-        sqlite3_clear_bindings(read)
-      }
-      switch sqlite3_step(read) {
-      case SQLITE_ROW: return sqlite3_column_int64(read, 0)
-      case SQLITE_DONE: return nil
-      default: throw CatSaveError.storage
+  private func creditedTokens(id: String) throws -> Int64? {
+    try withLedgerStatement(.readTokens) { read in
+      try id.withCString { text in
+        guard sqlite3_bind_text(read, 1, text, -1, nil) == SQLITE_OK else { throw CatSaveError.storage }
+        switch sqlite3_step(read) {
+        case SQLITE_ROW: return sqlite3_column_int64(read, 0)
+        case SQLITE_DONE: return nil
+        default: throw CatSaveError.storage
+        }
       }
     }
+  }
+
+  func credit(id: String, total: Int64, startsAtObservation: Bool = false) throws -> Int64 {
+    let previous = try creditedTokens(id: id)
     let oldTotal = previous ?? 0
     guard oldTotal >= 0 else { throw CatSaveError.invalidSave }
     let isBaseline = previous == nil && startsAtObservation
     guard total >= 0, total > oldTotal || isBaseline else { return 0 }
-    let write = try statement("INSERT INTO credits VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET tokens = excluded.tokens")
-    defer { sqlite3_finalize(write) }
-    let result = id.withCString { text in
-      guard sqlite3_bind_text(write, 1, text, -1, nil) == SQLITE_OK,
-        sqlite3_bind_int64(write, 2, total) == SQLITE_OK
-      else { return SQLITE_ERROR }
-      let result = sqlite3_step(write)
-      sqlite3_reset(write)
-      sqlite3_clear_bindings(write)
-      return result
+    let result = try withLedgerStatement(.writeTokens) { write in
+      id.withCString { text in
+        guard sqlite3_bind_text(write, 1, text, -1, nil) == SQLITE_OK,
+          sqlite3_bind_int64(write, 2, total) == SQLITE_OK
+        else { return SQLITE_ERROR }
+        return sqlite3_step(write)
+      }
     }
     guard result == SQLITE_DONE else { throw CatSaveError.storage }
     return isBaseline ? 0 : total - oldTotal
   }
 
+  private func creditedCost(id: String) throws -> (amount: Double?, estimated: Bool)? {
+    try withLedgerStatement(.readCost) { query in
+      try id.withCString { text in
+        guard sqlite3_bind_text(query, 1, text, -1, nil) == SQLITE_OK else { throw CatSaveError.storage }
+        switch sqlite3_step(query) {
+        case SQLITE_DONE: return nil
+        case SQLITE_ROW:
+          let amount = sqlite3_column_type(query, 0) == SQLITE_NULL ? nil : sqlite3_column_double(query, 0)
+          return (amount, sqlite3_column_int(query, 1) == 1)
+        default: throw CatSaveError.storage
+        }
+      }
+    }
+  }
+
+  func isAlreadyCredited(id: String, sample: CatUsageSample, tracksCost: Bool) throws -> Bool {
+    guard let tokens = try creditedTokens(id: id), tokens >= sample.tokens else { return false }
+    guard tracksCost else { return true }
+    guard let previous = try creditedCost(id: id) else { return false }
+    return sample.ledgerCost == nil
+      || (previous.amount == sample.ledgerCost && previous.estimated == sample.costEstimated)
+  }
+
   func creditUsage(id: String, sample: CatUsageSample) throws -> (tokens: Int64, recorded: Double?, estimated: Double?)
   {
     let tokens = try credit(id: id, total: sample.tokens)
-    let query = try statement("SELECT amount, estimated FROM credited_costs WHERE id = ?1")
-    defer { sqlite3_finalize(query) }
-    let previous = try id.withCString { text -> (exists: Bool, cost: Double?, estimated: Bool) in
-      guard sqlite3_bind_text(query, 1, text, -1, nil) == SQLITE_OK else { throw CatSaveError.storage }
-      defer {
-        sqlite3_reset(query)
-        sqlite3_clear_bindings(query)
-      }
-      switch sqlite3_step(query) {
-      case SQLITE_DONE: return (false, nil, false)
-      case SQLITE_ROW:
-        let amount = sqlite3_column_type(query, 0) == SQLITE_NULL ? nil : sqlite3_column_double(query, 0)
-        return (true, amount, sqlite3_column_int(query, 1) == 1)
-      default: throw CatSaveError.storage
-      }
-    }
-    let amount = sample.costUSD.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-    if previous.exists && amount == nil { return (tokens, nil, nil) }
-    if previous.exists && previous.cost == amount && previous.estimated == sample.costEstimated {
+    let amount = sample.ledgerCost
+    let previous = try creditedCost(id: id)
+    if let previous, amount == nil || (previous.amount == amount && previous.estimated == sample.costEstimated) {
       return (tokens, nil, nil)
     }
-    let write = try statement(
-      """
-      INSERT INTO credited_costs VALUES(?1, ?2, ?3)
-      ON CONFLICT(id) DO UPDATE SET amount = excluded.amount, estimated = excluded.estimated
-      """)
-    defer { sqlite3_finalize(write) }
-    let result = id.withCString { text in
-      defer {
-        sqlite3_reset(write)
-        sqlite3_clear_bindings(write)
+    let result = try withLedgerStatement(.writeCost) { write in
+      id.withCString { text in
+        guard sqlite3_bind_text(write, 1, text, -1, nil) == SQLITE_OK,
+          sqlite3_bind_int(write, 3, sample.costEstimated ? 1 : 0) == SQLITE_OK
+        else { return SQLITE_ERROR }
+        let bound = amount.map { sqlite3_bind_double(write, 2, $0) } ?? sqlite3_bind_null(write, 2)
+        return bound == SQLITE_OK ? sqlite3_step(write) : bound
       }
-      guard sqlite3_bind_text(write, 1, text, -1, nil) == SQLITE_OK,
-        sqlite3_bind_int(write, 3, sample.costEstimated ? 1 : 0) == SQLITE_OK
-      else { return SQLITE_ERROR }
-      let bound = amount.map { sqlite3_bind_double(write, 2, $0) } ?? sqlite3_bind_null(write, 2)
-      return bound == SQLITE_OK ? sqlite3_step(write) : bound
     }
     guard result == SQLITE_DONE else { throw CatSaveError.storage }
     // Earlier saves retained daily sums but had no per-record cost. Preserve that
     // history and apply exact corrections starting with the first observation here.
     let oldAmount =
-      previous.exists
-      ? previous.cost
+      previous != nil
+      ? previous?.amount
       : amount.map { $0 * (1 - Double(tokens) / Double(sample.tokens)) }
-    let oldEstimate = previous.exists ? previous.estimated : sample.costEstimated
+    let oldEstimate = previous?.estimated ?? sample.costEstimated
     func delta(_ estimated: Bool) -> Double? {
       let current = estimated == sample.costEstimated ? amount : nil
       let old = estimated == oldEstimate ? oldAmount : nil
@@ -263,5 +330,16 @@ final class CatDatabase {
       throw CatSaveError.storage
     }
     return result
+  }
+
+  private func withLedgerStatement<Result>(_ query: LedgerQuery, run: (OpaquePointer) throws -> Result) throws -> Result
+  {
+    let prepared = try ledgerStatements[query] ?? statement(query.rawValue)
+    ledgerStatements[query] = prepared
+    defer {
+      sqlite3_reset(prepared)
+      sqlite3_clear_bindings(prepared)
+    }
+    return try run(prepared)
   }
 }

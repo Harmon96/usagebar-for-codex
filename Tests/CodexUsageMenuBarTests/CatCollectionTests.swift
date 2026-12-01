@@ -109,7 +109,7 @@ struct CatCollectionTests {
     #expect(stillMalformed == malformed)
   }
 
-  @Test func existingHermesSessionsCreditOnlyNewDeltasAcrossRestartsAndActivation() throws {
+  @Test func existingHermesSessionsCreditOnlyNewDeltasAcrossRestartsAndActivation() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -134,29 +134,29 @@ struct CatCollectionTests {
     }
 
     let first = CatCollectionStore(directory: folder)
-    first.apply(batch(1_200_000, 0), now: date)
+    await first.apply(batch(1_200_000, 0), now: date)
     #expect(first.state.coins == 0)
     #expect(first.state.progress == 100_000)
 
     let next = CatCollectionStore(directory: folder)
     let tomorrow = date.addingTimeInterval(86_400)
-    next.apply(batch(2_100_000, 100_000), now: tomorrow)
-    next.apply(batch(2_100_000, 100_000), now: tomorrow)
+    await next.apply(batch(2_100_000, 100_000), now: tomorrow)
+    await next.apply(batch(2_100_000, 100_000), now: tomorrow)
     #expect(next.state.coins == 1)
     #expect(next.state.daily.last?.tokens == 1_000_000)
     #expect(next.state.daily.last?.costUSD == nil)
 
     next.setEnabled(false)
-    next.apply(batch(3_100_000, 100_000), now: tomorrow.addingTimeInterval(15))
+    await next.apply(batch(3_100_000, 100_000), now: tomorrow.addingTimeInterval(15))
     #expect(next.state.coins == 1)
     let resumed = tomorrow.addingTimeInterval(30)
     var paused = try disk.load()
     paused.enable(at: resumed, includeClaude: false)
     try disk.save(paused)
     let afterPause = CatCollectionStore(directory: folder)
-    afterPause.apply(batch(3_100_000, 100_000), now: resumed)
+    await afterPause.apply(batch(3_100_000, 100_000), now: resumed)
     #expect(afterPause.state.coins == 1)
-    afterPause.apply(batch(4_100_000, 100_000), now: resumed.addingTimeInterval(60))
+    await afterPause.apply(batch(4_100_000, 100_000), now: resumed.addingTimeInterval(60))
     #expect(afterPause.state.coins == 2)
     #expect(afterPause.state.daily.last?.tokens == 2_000_000)
   }
@@ -183,7 +183,7 @@ struct CatCollectionTests {
     #expect(Set(CatCatalog.all.map(\.id)).count == 102)
   }
 
-  @Test func repeatedUsageAndLimitSnapshotsCreditOnce() throws {
+  @Test func repeatedUsageAndLimitSnapshotsCreditOnce() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -196,13 +196,17 @@ struct CatCollectionTests {
         .init(id: "one", date: now, tokens: 1_000_000, costUSD: 0.25),
         .init(id: "two", date: now, tokens: 250_000, estimated: true, costUSD: 1, costEstimated: true),
       ], status: nil)
-    store.apply([.codex: batch], now: now)
-    store.apply([.codex: batch], now: now)
+    await store.apply([.codex: batch], now: now)
+    await store.apply([.codex: batch], now: now)
     #expect(store.state.coins == 1)
     #expect(store.state.progress == 750_000)
     #expect(store.state.daily.first?.tokens == 1_250_000)
     #expect(store.state.daily.first?.recordedCostUSD == 0.25)
     #expect(store.state.daily.first?.estimatedCostUSD == 1)
+
+    let outOfRange = Date(timeIntervalSince1970: TimeInterval(Int64.max))
+    store.observeLimit(.codex, minutes: 300, used: 100, resetsAt: outOfRange, receivedAt: now)
+    #expect(store.state.inventory[CatItem.treat.rawValue, default: 0] == 0)
 
     let reset = now.addingTimeInterval(3_600)
     store.observeLimit(.codex, minutes: 300, used: 100, resetsAt: reset, receivedAt: now)
@@ -210,7 +214,7 @@ struct CatCollectionTests {
     store.observeLimit(.codex, minutes: 10080, used: 100, resetsAt: reset, receivedAt: now)
     #expect(store.state.inventory[CatItem.treat.rawValue] == 4)
     let reloaded = CatCollectionStore(directory: folder)
-    reloaded.apply([.codex: batch], now: now)
+    await reloaded.apply([.codex: batch], now: now)
     #expect(reloaded.state.coins == 1)
     #expect(reloaded.state.progress == 750_000)
     let reopened = try CatDatabase(url: path, create: false)
@@ -244,7 +248,7 @@ struct CatCollectionTests {
     #expect(try backup.credit(id: "event", total: 950) == 50)
   }
 
-  @Test func shopFeedsCurrentCatAndRestoreKeepsNameAndPin() throws {
+  @Test func shopFeedsCurrentCatAndRestoreKeepsNameAndPin() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -253,7 +257,7 @@ struct CatCollectionTests {
     let batches: [CatProvider: CatUsageBatch] = [
       .codex: .init(samples: [.init(id: "large-turn", date: now, tokens: 8_000_000)], status: nil)
     ]
-    store.apply(batches, now: now)
+    await store.apply(batches, now: now)
     let current = try #require(store.state.active)
     #expect(store.state.pets.count == 2)
     #expect(store.state.coins == 8)
@@ -280,13 +284,14 @@ struct CatCollectionTests {
     #expect(store.state.coins == 4)
   }
 
-  @Test func staleStoreCannotSpendTheSameTreatTwice() throws {
+  @Test func staleStoreCannotSpendTheSameTreatTwice() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let now = Date()
     let store = try seededStore(in: folder, at: now)
-    store.apply([.codex: .init(samples: [.init(id: "turn", date: now, tokens: 2_000_000)], status: nil)], now: now)
+    await store.apply(
+      [.codex: .init(samples: [.init(id: "turn", date: now, tokens: 2_000_000)], status: nil)], now: now)
     store.buy(.treat, count: 1)
     let second = CatCollectionStore(directory: folder)
     store.use(.treat, count: 1)
@@ -296,13 +301,14 @@ struct CatCollectionTests {
     #expect(second.state.inventory[CatItem.treat.rawValue] == 0)
   }
 
-  @Test func retiredAdultRemainsAdultAfterReopeningTheCollection() throws {
+  @Test func retiredAdultRemainsAdultAfterReopeningTheCollection() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let now = Date()
     let store = try seededStore(in: folder, at: now)
-    store.apply([.codex: .init(samples: [.init(id: "turn", date: now, tokens: 5_000_000)], status: nil)], now: now)
+    await store.apply(
+      [.codex: .init(samples: [.init(id: "turn", date: now, tokens: 5_000_000)], status: nil)], now: now)
     let cat = try #require(store.state.active)
     #expect(store.state.phase == .adult)
     store.pin(cat.id)
@@ -315,7 +321,7 @@ struct CatCollectionTests {
     #expect(reopened.displayedCatIsAdult)
   }
 
-  @Test func cumulativeCostsUseTheLatestAmountAndProvenance() throws {
+  @Test func cumulativeCostsUseTheLatestAmountAndProvenance() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -324,7 +330,7 @@ struct CatCollectionTests {
     for (tokens, cost, estimated) in [(100, 0.1, true), (200, 0.25, true), (200, 0.3, false)] {
       let sample = CatUsageSample(
         id: "session", date: now, tokens: Int64(tokens), costUSD: cost, costEstimated: estimated)
-      store.apply([.codex: .init(samples: [sample], status: nil)], now: now)
+      await store.apply([.codex: .init(samples: [sample], status: nil)], now: now)
     }
     let day = try #require(store.state.daily.first)
     #expect(day.tokens == 200)

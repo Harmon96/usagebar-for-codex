@@ -17,6 +17,9 @@ jobs:
     name: Build and test
     runs-on: macos-26
     timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
 
     steps:
       - name: Check out repository
@@ -34,11 +37,52 @@ jobs:
       - name: Build Universal macOS installation image
         run: zsh ./scripts/build-dmg.sh --local --arch universal
 
+      - name: Test disk image and publication checks
+        run: |
+          zsh Tests/Distribution/verify-dmg.sh dist/UsageBar-local.dmg
+          bash Tests/Distribution/publish-release.sh
+
+      - name: Record the image tested on Apple Silicon
+        id: hash
+        run: |
+          host_arch="$(uname -m)"
+          test "$host_arch" = arm64
+          sha256="$(shasum -a 256 dist/UsageBar-local.dmg | awk '{ print $1 }')"
+          printf 'Tested on %s, DMG SHA-256 %s\n' "$host_arch" "$sha256"
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+
       - name: Upload DMG for installation testing
+        id: upload
         uses: actions/upload-artifact@v7
         with:
-          name: UsageBar-local-dmg
+          name: UsageBar-local-dmg-attempt-${{ github.run_attempt }}
           path: dist/UsageBar-local.dmg
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  intel-compatibility:
+    name: Test the packaged app on Intel macOS 15
+    needs: build-and-test
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build-and-test.outputs.artifact-id }}
+          path: candidate
+
+      - name: Verify and run the packaged Intel executable
+        env:
+          EXPECTED_SHA256: ${{ needs.build-and-test.outputs.sha256 }}
+        run: |
+          : "${EXPECTED_SHA256:?Missing tested image checksum}"
+          host_arch="$(uname -m)"
+          test "$host_arch" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          zsh ./scripts/verify-dmg.sh --local --sha256 "$EXPECTED_SHA256" candidate/UsageBar-local.dmg
+          printf 'Tested on native %s, DMG SHA-256 %s\n' "$host_arch" "$EXPECTED_SHA256"

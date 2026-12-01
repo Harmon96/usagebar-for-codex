@@ -21,6 +21,51 @@ struct RateLimitParserTests {
     #expect(parsedResponse.rateLimits.rateLimitResetCredits?.availableCount == 1)
   }
 
+  @Test(
+    "Account errors explain why ChatGPT sign-in is required",
+    arguments: [
+      "chatgpt authentication required to read rate limits",
+      "codex account authentication required to read rate limits",
+    ])
+  func explainsAuthenticationErrors(_ message: String) {
+    let response = """
+      {"id":2,"error":{"code":-32600,"message":"\(message)"}}
+      """
+    #expect(throws: RateLimitFetchError.chatGPTLoginRequired) {
+      try RateLimitParser.parseAppServerResponse(from: Data(response.utf8))
+    }
+  }
+
+  @Test("Other app-server request errors remain usage fetch failures")
+  func handlesOtherRequestErrors() {
+    let response = """
+      {"id":2,"error":{"code":-32603,"message":"backend unavailable"}}
+      """
+    #expect(throws: RateLimitFetchError.appServerFailed) {
+      try RateLimitParser.parseAppServerResponse(from: Data(response.utf8))
+    }
+  }
+
+  @Test("Extreme integers in a CLI quota reply do not overflow usage calculations")
+  func extremeNumericFieldsAreSafe() throws {
+    let response = """
+      {"id":2,"result":{
+        "rateLimits":{"primary":{"usedPercent":\(Int.min),"windowDurationMins":\(Int.max),"resetsAt":1800000000}},
+        "rateLimitsByLimitId":{"extra":{
+          "rateLimitReachedType":"quota",
+          "primary":{"usedPercent":\(Int.min),"windowDurationMins":300,"resetsAt":1800000000}
+        }}
+      }}
+      """
+    let line = response.split(separator: "\n").joined()
+    let parsed = try RateLimitParser.parseAppServerResponse(from: Data(line.utf8))
+    let window = try RateLimitParser.selectUsageWindow(from: parsed.rateLimits.rateLimits)
+    #expect(window.remainingPercentage == 100)
+    #expect(RateLimitParser.modelSpecificLimits(from: parsed.rateLimits).first?.remainingPercentage == 100)
+    let now = Date(timeIntervalSince1970: 1_799_999_000)
+    #expect(UsagePaceCalculator.description(for: window, now: now).contains("사용 0%"))
+  }
+
   @Test("The exact seven-day window is preferred")
   func selectUsageWindowPrefersExactSevenDayWindow() throws {
     let shortWindow = RateLimitWindow(

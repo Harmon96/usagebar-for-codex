@@ -210,18 +210,111 @@ struct CatCollectionState: Codable {
   }
 }
 
+struct CatPreparedScan: Sendable {
+  typealias Observations = [CatProvider: [String: CatUsageSample]]
+
+  struct Change: Sendable {
+    let sample: CatUsageSample
+    let digest: String
+
+    func ledgerKey(for provider: CatProvider, since start: Date) -> (id: String, tracksCost: Bool)? {
+      if provider == .hermes && sample.date < start {
+        // The initial observation may include usage from before this opt-in.
+        return ("hermes-since:\(start.timeIntervalSinceReferenceDate):\(digest)", false)
+      }
+      guard sample.date >= start, sample.tokens > 0 else { return nil }
+      return (provider.rawValue + ":" + digest, true)
+    }
+  }
+
+  let observations: Observations
+  private(set) var changes: [CatProvider: [Change]]
+
+  init(batches: [CatProvider: CatUsageBatch], now: Date, previous: Observations, ledger: URL? = nil) {
+    var observations: Observations = [:]
+    var changes: [CatProvider: [Change]] = [:]
+    for (provider, batch) in batches {
+      let known = previous[provider] ?? [:]
+      var seen = [String: CatUsageSample](minimumCapacity: batch.samples.count)
+      var changed: [Change] = []
+      for sample in batch.samples {
+        if Task.isCancelled { break }
+        guard sample.date <= now, !sample.id.isEmpty, (0...100_000_000_000).contains(sample.tokens) else { continue }
+        let last = seen.updateValue(sample, forKey: sample.id) ?? known[sample.id]
+        if last != sample {
+          let digest = SHA256.hash(data: Data(sample.id.utf8)).description
+          changed.append(Change(sample: sample, digest: digest))
+        }
+      }
+      observations[provider] = seen
+      changes[provider] = changed
+    }
+    self.observations = observations
+    self.changes = changes
+    // A restart loses the observations but the existing token/cost ledger can still reject replay off the main actor.
+    if previous.isEmpty, let ledger, changes.values.reduce(0, { $0 + $1.count }) >= 1_000, !Task.isCancelled,
+      let uncredited = try? excludingCreditedChanges(in: ledger, now: now)
+    {
+      self.changes = uncredited
+    }
+  }
+
+  private func excludingCreditedChanges(in location: URL, now: Date) throws -> [CatProvider: [Change]] {
+    let disk = try CatDatabase(url: location, create: false, readOnly: true)
+    guard try disk.hasCredits(), let state = try disk.currentState(), state.enabled else { return changes }
+    var pending: [CatProvider: [Change]] = [:]
+    for (provider, records) in changes {
+      guard state.providers.contains(provider), let started = state.providerStart[provider.rawValue], started <= now
+      else { continue }
+      var seen: Set<String> = []
+      var recurring: Set<String> = []
+      for change in records where !seen.insert(change.digest).inserted { recurring.insert(change.digest) }
+      pending[provider] = try records.filter { change in
+        try Task.checkCancellation()
+        guard let key = change.ledgerKey(for: provider, since: started) else { return false }
+        // Let the writer replay multiple observations of the same record in their original order.
+        if recurring.contains(change.digest) { return true }
+        return try !disk.isAlreadyCredited(id: key.id, sample: change.sample, tracksCost: key.tracksCost)
+      }
+    }
+    return pending
+  }
+}
+
+private struct CatScanSelection: Equatable {
+  let enabled: Bool
+  let starts: [String: Date]
+  let roots: [String: [String]]
+  let providers: Set<CatProvider>
+
+  init(_ state: CatCollectionState) {
+    enabled = state.enabled
+    starts = state.providerStart
+    roots = state.roots
+    providers = state.providers
+  }
+}
+
+private enum CatScanInterruption: Error { case selectionChanged }
+
 @MainActor
 final class CatCollectionStore: ObservableObject {
+  typealias UsageLoader = @Sendable (CatProvider, [URL], Date, Date) async -> CatUsageBatch
+
   @Published private(set) var state = CatCollectionState()
   @Published private(set) var scanning = false
   @Published private(set) var error: String?
 
   private let directory: URL
+  private let loadUsage: UsageLoader
   private var database: CatDatabase?
   private var scanTask: Task<Void, Never>?
   private var generation = 0
+  private var scanApplication = 0
+  private var fileRevision = 0
   private var lastAttempt: Date?
-  private var pendingLimits: [(CatProvider, Int, Date, Date)] = []
+  private var pendingLimits: [(CatProvider, Int, Int64)] = []
+  private var appliedScan: (dataVersion: Int64, observations: CatPreparedScan.Observations)?
 
   var enabled: Bool { state.enabled }
 
@@ -239,26 +332,28 @@ final class CatCollectionStore: ObservableObject {
 
   init(
     directory: URL = .applicationSupportDirectory.appending(
-      path: "app.usagebar.menubar/cats", directoryHint: .isDirectory)
+      path: "app.usagebar.menubar/cats", directoryHint: .isDirectory),
+    loadUsage: @escaping UsageLoader = CatCollectionStore.loadUsage
   ) {
     self.directory = directory
+    self.loadUsage = loadUsage
     let active = directory.appending(path: "collection.sqlite")
-    guard FileManager.default.fileExists(atPath: active.path) else { return }
-    let create: Bool
     do {
-      let stored = try CatDatabase(url: active, create: false, readOnly: true)
-      state = try stored.load()
-      create = false
-    } catch {
-      recoverNewestBackup()
-      guard database == nil, let stored = try? CatDatabase(url: active, create: false, readOnly: true),
-        (try? stored.isEmptyBootstrap()) == true
-      else { return }
-      create = true
-    }
-    do {
+      guard FileManager.default.fileExists(atPath: active.path) else {
+        _ = try recoverNewestBackup()
+        return
+      }
+      let stored = try? CatDatabase(url: active, create: false, readOnly: true)
+      let create: Bool
+      if let existing = try? stored?.load() {
+        state = existing
+        create = false
+      } else {
+        if try recoverNewestBackup() { return }
+        guard let stored, try stored.isEmptyBootstrap() else { throw CatSaveError.invalidSave }
+        create = true
+      }
       database = try CatDatabase(url: active, create: create)
-      error = nil
     } catch {
       self.error = error.localizedDescription
     }
@@ -406,10 +501,10 @@ final class CatCollectionStore: ObservableObject {
   func observeLimit(_ provider: CatProvider, minutes: Int, used: Double, resetsAt: Date, receivedAt: Date) {
     guard enabled, state.providers.contains(provider),
       let started = state.providerStart[provider.rawValue], receivedAt >= started,
-      resetsAt > .now, used >= 100, minutes == 300 || minutes == 10080
+      resetsAt > .now, used >= 100, minutes == 300 || minutes == 10080,
+      let resetTimestamp = Int64(exactly: resetsAt.timeIntervalSince1970.rounded(.towardZero))
     else { return }
-    let entry = (provider, minutes, resetsAt, receivedAt)
-    pendingLimits.append(entry)
+    pendingLimits.append((provider, minutes, resetTimestamp))
     applyLimits()
   }
 
@@ -417,8 +512,8 @@ final class CatCollectionStore: ObservableObject {
     guard !pendingLimits.isEmpty else { return }
     let limits = pendingLimits
     if updateLedger({ draft, disk in
-      for (provider, minutes, reset, _) in limits {
-        let id = "limit:\(provider.rawValue):\(minutes):\(Int64(reset.timeIntervalSince1970))"
+      for (provider, minutes, resetTimestamp) in limits {
+        let id = "limit:\(provider.rawValue):\(minutes):\(resetTimestamp)"
         if try disk.credit(id: id, total: 1) == 1 {
           draft.inventory[CatItem.treat.rawValue, default: 0] += minutes == 300 ? 1 : 3
         }
@@ -429,41 +524,54 @@ final class CatCollectionStore: ObservableObject {
   }
 
   func refresh(force: Bool = false) {
-    guard enabled, !scanning, state.startedAt != nil else { return }
+    guard !scanning else { return }
+    do {
+      if database != nil { _ = try prepareDatabase() }
+    } catch {
+      self.error = error.localizedDescription
+      return
+    }
+    guard enabled, state.startedAt != nil else { return }
     let now = Date()
     guard force || lastAttempt.map({ now.timeIntervalSince($0) >= 300 }) ?? true else { return }
     lastAttempt = now
-    let offsets = state.providerStart
-    let customRoots = state.roots
-    let providers = state.providers
+    let selection = CatScanSelection(state)
     let revision = generation
+    let initialFileRevision = fileRevision
+    let loadUsage = loadUsage
     scanning = true
     scanTask = Task { [weak self] in
       let batches = await withTaskGroup(of: (CatProvider, CatUsageBatch).self) { group in
-        for provider in providers {
-          guard let since = offsets[provider.rawValue] else { continue }
-          let extra = (customRoots[provider.rawValue] ?? []).map { URL(fileURLWithPath: $0) }
-          group.addTask {
-            if provider == .codex {
-              return (provider, await UsageAnalyticsLoader.loadForCats(extra: extra, since: since, now: now))
-            }
-            return (
-              provider,
-              await CatUsageProviders.scan(
-                provider, roots: CatUsageProviders.defaultRoots(provider), customRoots: extra, since: since, now: now)
-            )
-          }
+        for provider in selection.providers {
+          guard let since = selection.starts[provider.rawValue] else { continue }
+          let extra = (selection.roots[provider.rawValue] ?? []).map { URL(fileURLWithPath: $0) }
+          group.addTask { (provider, await loadUsage(provider, extra, since, now)) }
         }
         var results: [CatProvider: CatUsageBatch] = [:]
         for await (provider, batch) in group { results[provider] = batch }
         return results
       }
       guard let self, !Task.isCancelled, self.generation == revision else { return }
+      if self.fileRevision != initialFileRevision {
+        self.restartScan()
+        return
+      }
+      await self.apply(batches, now: now, selection: selection)
+      guard !Task.isCancelled, self.generation == revision else { return }
       self.scanning = false
       self.scanTask = nil
-      self.apply(batches, now: now)
       self.applyLimits()
     }
+  }
+
+  nonisolated private static func loadUsage(
+    _ provider: CatProvider, _ extra: [URL], _ since: Date, _ now: Date
+  ) async -> CatUsageBatch {
+    if provider == .codex {
+      return await UsageAnalyticsLoader.loadForCats(extra: extra, since: since, now: now)
+    }
+    return await CatUsageProviders.scan(
+      provider, roots: CatUsageProviders.defaultRoots(provider), customRoots: extra, since: since, now: now)
   }
 
   private func resetScan() {
@@ -473,62 +581,164 @@ final class CatCollectionStore: ObservableObject {
     scanTask = nil
     lastAttempt = nil
     pendingLimits.removeAll()
+    appliedScan = nil
   }
 
-  func apply(_ batches: [CatProvider: CatUsageBatch], now: Date) {
-    updateLedger { draft, disk in
-      guard draft.enabled else { return }
-      let calendar = Calendar.current
-      let cutoff = calendar.date(from: DateComponents(year: calendar.component(.year, from: now) - 1)) ?? .distantPast
-      var daily = Dictionary(uniqueKeysWithValues: draft.daily.filter { $0.date >= cutoff }.map { ($0.id, $0) })
-      var growth: Int64 = 0
-      for provider in CatProvider.allCases {
-        guard draft.providers.contains(provider), let batch = batches[provider],
-          let started = draft.providerStart[provider.rawValue], started <= now
-        else { continue }
-        draft.statuses[provider.rawValue] = batch.status
-        for sample in batch.samples where sample.date <= now {
-          let existingHermesSession = provider == .hermes && sample.date < started
-          guard existingHermesSession || sample.date >= started, !sample.id.isEmpty,
-            ((existingHermesSession ? 0 : 1)...100_000_000_000).contains(sample.tokens)
-          else { continue }
-          let hash = SHA256.hash(data: Data(sample.id.utf8)).description
-          let credit: (tokens: Int64, recorded: Double?, estimated: Double?)
-          if existingHermesSession {
-            // The initial observation may include usage from before this opt-in.
-            let id = "hermes-since:\(started.timeIntervalSinceReferenceDate):\(hash)"
-            credit = (try disk.credit(id: id, total: sample.tokens, startsAtObservation: true), nil, nil)
-          } else {
-            credit = try disk.creditUsage(id: provider.rawValue + ":" + hash, sample: sample)
-          }
-          guard credit.tokens > 0 || credit.recorded != nil || credit.estimated != nil else { continue }
-          growth += credit.tokens
-          let day = calendar.startOfDay(for: existingHermesSession ? now : sample.date)
-          guard day >= cutoff else { continue }
-          let entry = CatUsageDay(date: day, provider: provider, tokens: 0, estimatedTokens: 0)
-          var totals = daily[entry.id] ?? entry
-          totals.tokens += credit.tokens
-          if sample.estimated { totals.estimatedTokens += credit.tokens }
-          if let recorded = credit.recorded {
-            totals.recordedCostUSD = max(0, (totals.recordedCostUSD ?? 0) + recorded)
-          }
-          if let estimated = credit.estimated {
-            totals.estimatedCostUSD = max(0, (totals.estimatedCostUSD ?? 0) + estimated)
-          }
-          daily[entry.id] = totals
+  private func restartScan() {
+    resetScan()
+    refresh(force: true)
+  }
+
+  func apply(_ batches: [CatProvider: CatUsageBatch], now: Date) async {
+    await apply(batches, now: now, selection: nil)
+  }
+
+  private func apply(
+    _ batches: [CatProvider: CatUsageBatch], now: Date, selection: CatScanSelection?
+  ) async {
+    guard state.enabled || database != nil else { return }
+    let scanGeneration = generation
+    let initialFileRevision = fileRevision
+    scanApplication += 1
+    let application = scanApplication
+    let isCurrent = { !Task.isCancelled && self.generation == scanGeneration && self.scanApplication == application }
+    let ledger = directory.appending(path: "collection.sqlite")
+    do {
+      while isCurrent() {
+        let disk = try prepareDatabase()
+        if fileRevision != initialFileRevision && scanning {
+          // A restore may have changed the providers or roots behind this scan.
+          restartScan()
+          return
         }
+        guard state.enabled else { return }
+        let dataVersion: Int64
+        do {
+          dataVersion = try disk.dataVersion()
+        } catch {
+          if try disk.fileWasReplaced() { continue }
+          throw error
+        }
+        let previous = appliedScan.flatMap { $0.dataVersion == dataVersion ? $0.observations : nil } ?? [:]
+        let task = Task.detached(priority: .utility) {
+          CatPreparedScan(batches: batches, now: now, previous: previous, ledger: ledger)
+        }
+        let prepared = await withTaskCancellationHandler {
+          await task.value
+        } onCancel: {
+          task.cancel()
+        }
+        guard isCurrent() else { return }
+        // A partial scan can commit changes before cancellation. Only a completed scan can be reused.
+        appliedScan = nil
+        // If a different connection wrote or replaced the file during preparation, try again.
+        guard
+          try await commitScan(
+            prepared, batches: batches, now: now, selection: selection, on: disk, dataVersion: dataVersion,
+            isCurrent: isCurrent)
+        else { continue }
+        guard isCurrent() else { return }
+        appliedScan = (dataVersion, prepared.observations)
+        autoBackupIfNeeded(at: now)
+        return
       }
-      draft.daily = daily.values.sorted {
-        $0.date == $1.date ? $0.provider.rawValue < $1.provider.rawValue : $0.date < $1.date
+    } catch CatScanInterruption.selectionChanged {
+      guard isCurrent() else { return }
+      do {
+        guard let latest = try prepareDatabase().currentState() else { throw CatSaveError.invalidSave }
+        state = latest
+        restartScan()
+      } catch {
+        self.error = error.localizedDescription
       }
-      let spend = draft.coinRemainder + growth
-      draft.coins += spend / 1_000_000
-      draft.coinRemainder = spend % 1_000_000
-      var random = SystemRandomNumberGenerator()
-      draft.grow(growth, at: now, using: &random)
-      draft.lastScan = now
+    } catch {
+      if isCurrent() { self.error = error.localizedDescription }
     }
-    if error == nil { autoBackupIfNeeded(at: now) }
+  }
+
+  private func commitScan(
+    _ prepared: CatPreparedScan, batches: [CatProvider: CatUsageBatch], now: Date,
+    selection: CatScanSelection?, on disk: CatDatabase, dataVersion: Int64, isCurrent: () -> Bool
+  ) async throws -> Bool {
+    let chunkSize = 1_000
+    func commitChanges(
+      _ changes: [CatProvider: ArraySlice<CatPreparedScan.Change>], finishing: Bool
+    ) throws -> Bool {
+      guard isCurrent() else { return false }
+      return try commit(on: disk, expecting: dataVersion) { draft in
+        if let selection, CatScanSelection(draft) != selection { throw CatScanInterruption.selectionChanged }
+        try Self.apply(changes, completing: finishing ? batches : nil, now: now, to: &draft, on: disk)
+      }
+    }
+
+    if prepared.changes.values.reduce(0, { $0 + $1.count }) <= chunkSize {
+      return try commitChanges(prepared.changes.mapValues { $0[...] }, finishing: true)
+    }
+
+    // Each write keeps growth and its ledger in one transaction. Leave the scan pending between writes
+    // so the main run loop can handle input and a stopped scan can resume from durable credits.
+    for provider in CatProvider.allCases {
+      guard let records = prepared.changes[provider] else { continue }
+      for start in stride(from: 0, to: records.count, by: chunkSize) {
+        let end = min(start + chunkSize, records.count)
+        guard try commitChanges([provider: records[start..<end]], finishing: false) else { return false }
+        try? await Task.sleep(for: .milliseconds(1))
+      }
+    }
+    return try commitChanges([:], finishing: true)
+  }
+
+  private static func apply(
+    _ changes: [CatProvider: ArraySlice<CatPreparedScan.Change>], completing batches: [CatProvider: CatUsageBatch]?,
+    now: Date,
+    to draft: inout CatCollectionState, on disk: CatDatabase
+  ) throws {
+    guard draft.enabled else { return }
+    let calendar = Calendar.current
+    let cutoff = calendar.date(from: DateComponents(year: calendar.component(.year, from: now) - 1)) ?? .distantPast
+    var daily = Dictionary(uniqueKeysWithValues: draft.daily.filter { $0.date >= cutoff }.map { ($0.id, $0) })
+    var growth: Int64 = 0
+    for provider in CatProvider.allCases {
+      guard draft.providers.contains(provider), let started = draft.providerStart[provider.rawValue], started <= now
+      else { continue }
+      if let batch = batches?[provider] {
+        draft.statuses[provider.rawValue] = batch.status
+      }
+      for change in changes[provider] ?? [] {
+        let sample = change.sample
+        guard let key = change.ledgerKey(for: provider, since: started) else { continue }
+        let credit: (tokens: Int64, recorded: Double?, estimated: Double?)
+        if key.tracksCost {
+          credit = try disk.creditUsage(id: key.id, sample: sample)
+        } else {
+          credit = (try disk.credit(id: key.id, total: sample.tokens, startsAtObservation: true), nil, nil)
+        }
+        guard credit.tokens > 0 || credit.recorded != nil || credit.estimated != nil else { continue }
+        growth += credit.tokens
+        let day = calendar.startOfDay(for: key.tracksCost ? sample.date : now)
+        guard day >= cutoff else { continue }
+        let entry = CatUsageDay(date: day, provider: provider, tokens: 0, estimatedTokens: 0)
+        var totals = daily[entry.id] ?? entry
+        totals.tokens += credit.tokens
+        if sample.estimated { totals.estimatedTokens += credit.tokens }
+        if let recorded = credit.recorded {
+          totals.recordedCostUSD = max(0, (totals.recordedCostUSD ?? 0) + recorded)
+        }
+        if let estimated = credit.estimated {
+          totals.estimatedCostUSD = max(0, (totals.estimatedCostUSD ?? 0) + estimated)
+        }
+        daily[entry.id] = totals
+      }
+    }
+    draft.daily = daily.values.sorted {
+      $0.date == $1.date ? $0.provider.rawValue < $1.provider.rawValue : $0.date < $1.date
+    }
+    let spend = draft.coinRemainder + growth
+    draft.coins += spend / 1_000_000
+    draft.coinRemainder = spend % 1_000_000
+    var random = SystemRandomNumberGenerator()
+    draft.grow(growth, at: now, using: &random)
+    if batches != nil { draft.lastScan = now }
   }
 
   @discardableResult
@@ -539,26 +749,55 @@ final class CatCollectionStore: ObservableObject {
   @discardableResult
   private func updateLedger(_ change: (inout CatCollectionState, CatDatabase) throws -> Void) -> Bool {
     do {
-      let disk = try prepareDatabase()
-      var draft = state
-      try disk.transaction {
-        draft = try disk.currentState() ?? draft
-        try change(&draft, disk)
-        try draft.validate()
-        try disk.save(draft)
+      for _ in 0..<2 {
+        let disk = try prepareDatabase()
+        if try commit(on: disk, { draft in try change(&draft, disk) }) { return true }
       }
-      state = draft
-      error = nil
-      return true
+      throw CatSaveError.storage
     } catch {
       self.error = error.localizedDescription
       return false
     }
   }
 
+  private func commit(
+    on disk: CatDatabase, expecting dataVersion: Int64? = nil, _ change: (inout CatCollectionState) throws -> Void
+  ) throws -> Bool {
+    var committed: CatCollectionState?
+    do {
+      try disk.transaction {
+        guard try !disk.fileWasReplaced() else { return }
+        if let dataVersion, try disk.dataVersion() != dataVersion { return }
+        var draft = try disk.currentState() ?? state
+        try change(&draft)
+        try draft.validate()
+        try disk.save(draft)
+        committed = draft
+      }
+    } catch {
+      if try disk.fileWasReplaced() { return false }
+      throw error
+    }
+    guard let committed else { return false }
+    state = committed
+    error = nil
+    return true
+  }
+
   private func prepareDatabase() throws -> CatDatabase {
-    if let database { return database }
     let location = directory.appending(path: "collection.sqlite")
+    if let database {
+      guard try database.fileWasReplaced() else { return database }
+      let current = try CatDatabase(url: location, create: false, readOnly: true).load()
+      let reopened = try CatDatabase(url: location, create: false)
+      self.database = reopened
+      fileRevision += 1
+      lastAttempt = nil
+      appliedScan = nil
+      state = current
+      error = nil
+      return reopened
+    }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let create: Bool
     if FileManager.default.fileExists(atPath: location.path) {
@@ -570,6 +809,7 @@ final class CatCollectionStore: ObservableObject {
         create = true
       }
     } else {
+      guard try backupFiles().isEmpty else { throw CatSaveError.invalidSave }
       create = true
     }
     let disk = try CatDatabase(url: location, create: create)
@@ -584,7 +824,7 @@ final class CatCollectionStore: ObservableObject {
     let destination = backupDirectory.appending(path: "daily-\(stamp).sqlite")
     guard !FileManager.default.fileExists(atPath: destination.path) else { return }
     saveBackup(to: destination)
-    let backups = backupFiles().filter { $0.lastPathComponent.hasPrefix("daily-") }
+    let backups = (try? backupFiles().filter { $0.lastPathComponent.hasPrefix("daily-") }) ?? []
     for old in backups.dropFirst(7) { try? FileManager.default.removeItem(at: old) }
   }
 
@@ -599,9 +839,10 @@ final class CatCollectionStore: ObservableObject {
 
   private func saveBackup(to url: URL) {
     do {
-      guard let database else { return }
+      guard database != nil else { return }
+      let current = try prepareDatabase()
       try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try database.export(to: url)
+      try current.export(to: url)
     } catch {
       self.error = error.localizedDescription
     }
@@ -609,27 +850,10 @@ final class CatCollectionStore: ObservableObject {
 
   func restore(from url: URL) {
     do {
-      let destination = directory.appending(path: "collection.sqlite")
-      guard url.standardizedFileURL != destination.standardizedFileURL else { return }
-      let files = FileManager.default
-      try files.createDirectory(at: directory, withIntermediateDirectories: true)
-      let staged = directory.appending(path: ".restore-\(UUID().uuidString).sqlite")
-      defer { try? files.removeItem(at: staged) }
-      let incoming = try CatDatabase(url: url, create: false, readOnly: true)
-      try incoming.export(to: staged)
-      let restored = try CatDatabase(url: staged, create: false, readOnly: true).load()
-      if let database {
-        try files.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
-        try database.export(to: backupDirectory.appending(path: "before-restore-\(UUID().uuidString).sqlite"))
+      guard url.standardizedFileURL != directory.appending(path: "collection.sqlite").standardizedFileURL else {
+        return
       }
-      if files.fileExists(atPath: destination.path) {
-        _ = try files.replaceItemAt(destination, withItemAt: staged)
-      } else {
-        try files.moveItem(at: staged, to: destination)
-      }
-      database = try CatDatabase(url: destination, create: false)
-      state = restored
-      error = nil
+      try installBackup(from: url)
       resetScan()
       refresh(force: true)
     } catch {
@@ -637,10 +861,71 @@ final class CatCollectionStore: ObservableObject {
     }
   }
 
-  private func backupFiles() -> [URL] {
-    let files =
-      (try? FileManager.default.contentsOfDirectory(
-        at: backupDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+  private func installBackup(from url: URL) throws {
+    let destination = directory.appending(path: "collection.sqlite")
+    let files = FileManager.default
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let staged = directory.appending(path: ".restore-\(UUID().uuidString).sqlite")
+    defer { try? files.removeItem(at: staged) }
+    let incoming = try CatDatabase(url: url, create: false, readOnly: true)
+    try incoming.export(to: staged)
+    let restored = try CatDatabase(url: staged, create: false, readOnly: true).load()
+    // Give older saves the current ledger while the active file is still untouched.
+    _ = try CatDatabase(url: staged, create: false)
+    if let database, files.fileExists(atPath: destination.path) {
+      let active =
+        try database.fileWasReplaced() ? CatDatabase(url: destination, create: false, readOnly: true) : database
+      try files.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
+      try active.export(to: backupDirectory.appending(path: "before-restore-\(UUID().uuidString).sqlite"))
+    }
+    try replaceSave(at: destination, with: staged)
+    state = restored
+    error = nil
+  }
+
+  private func replaceSave(at destination: URL, with staged: URL) throws {
+    let files = FileManager.default
+    var isDirectory: ObjCBool = false
+    let replacing = files.fileExists(atPath: destination.path, isDirectory: &isDirectory)
+    guard !isDirectory.boolValue else { throw CatSaveError.storage }
+    let rollback = directory.appending(path: ".replaced-\(UUID().uuidString).sqlite")
+    var installed = false
+    do {
+      if replacing {
+        _ = try files.replaceItemAt(
+          destination, withItemAt: staged, backupItemName: rollback.lastPathComponent,
+          options: [.usingNewMetadataOnly, .withoutDeletingBackupItem])
+      } else {
+        try files.moveItem(at: staged, to: destination)
+      }
+      installed = true
+      database = try CatDatabase(url: destination, create: false)
+    } catch {
+      if files.fileExists(atPath: rollback.path) {
+        if files.fileExists(atPath: destination.path) {
+          _ = try? files.replaceItemAt(destination, withItemAt: rollback, options: .usingNewMetadataOnly)
+        } else {
+          try? files.moveItem(at: rollback, to: destination)
+        }
+        // The connection held before replacement may refer to a different file after rollback.
+        if database != nil { database = try? CatDatabase(url: destination, create: false) }
+        resetScan()
+      } else if installed && !replacing {
+        try? files.removeItem(at: destination)
+      }
+      throw error
+    }
+    try? files.removeItem(at: rollback)
+  }
+
+  private func backupFiles() throws -> [URL] {
+    let files: [URL]
+    do {
+      files = try FileManager.default.contentsOfDirectory(
+        at: backupDirectory, includingPropertiesForKeys: [.contentModificationDateKey])
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return []
+    }
     return files.filter { $0.pathExtension == "sqlite" }.sorted {
       let first =
         (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -650,11 +935,17 @@ final class CatCollectionStore: ObservableObject {
     }
   }
 
-  private func recoverNewestBackup() {
-    for file in backupFiles() {
-      restore(from: file)
-      if database != nil { return }
+  private func recoverNewestBackup() throws -> Bool {
+    let backups = try backupFiles()
+    guard !backups.isEmpty else { return false }
+    for file in backups {
+      do {
+        try installBackup(from: file)
+        return true
+      } catch {
+        continue
+      }
     }
-    error = CatSaveError.invalidSave.localizedDescription
+    throw CatSaveError.invalidSave
   }
 }

@@ -6,7 +6,6 @@ import SwiftUI
 
 private let menuOpenRefreshThreshold: TimeInterval = 60
 private let weeklyWindowDurationMinutes = 7 * 24 * 60
-private let appServerRequestTimeout: TimeInterval = 15
 private let usageDashboardURL = URL(string: "https://chatgpt.com/codex/settings/usage")!
 private let persistedUsageSnapshotKey = "persistedUsageSnapshot"
 private let refreshPolicyPreferenceKey = "refreshPolicy"
@@ -84,6 +83,9 @@ struct RateLimitWindow: Decodable, Sendable {
   let usedPercent: Int
   let windowDurationMins: Int?
   let resetsAt: Int?
+
+  var boundedUsedPercent: Int { min(100, max(0, usedPercent)) }
+  var remainingPercentage: Int { 100 - boundedUsedPercent }
 }
 
 // Codex 앱 서버 응답의 사용량 요약
@@ -130,6 +132,11 @@ struct InitializeResponse: Decodable {
 struct RateLimitResponseEnvelope: Decodable {
   let id: Int?
   let result: RateLimitsResponse?
+  let error: RPCError?
+
+  struct RPCError: Decodable {
+    let message: String
+  }
 }
 
 // 필요할 때 메뉴에 표시할 모델별 제한
@@ -183,10 +190,19 @@ enum RateLimitParser {
       }
 
       if let response = try? decoder.decode(RateLimitResponseEnvelope.self, from: responseData),
-        response.id == 2,
-        let responseResult = response.result
+        response.id == 2
       {
-        rateLimitsResponse = responseResult
+        if let responseResult = response.result {
+          rateLimitsResponse = responseResult
+        } else if let error = response.error {
+          switch error.message {
+          case "chatgpt authentication required to read rate limits",
+            "codex account authentication required to read rate limits":
+            throw RateLimitFetchError.chatGPTLoginRequired
+          default:
+            throw RateLimitFetchError.appServerFailed
+          }
+        }
       }
     }
 
@@ -241,7 +257,7 @@ enum RateLimitParser {
         id: limitId,
         windowDurationMins: window.windowDurationMins,
         name: snapshot.limitName ?? limitId,
-        remainingPercentage: max(0, min(100, 100 - window.usedPercent)),
+        remainingPercentage: window.remainingPercentage,
         resetAt: window.resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
       )
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } ?? []
@@ -257,7 +273,7 @@ enum UsagePaceCalculator {
       return "사용 속도 계산 불가"
     }
 
-    let windowDuration = TimeInterval(windowDurationMins * 60)
+    let windowDuration = TimeInterval(windowDurationMins) * 60
     let windowStart = Date(timeIntervalSince1970: TimeInterval(resetsAt)).addingTimeInterval(-windowDuration)
     let elapsedDuration = now.timeIntervalSince(windowStart)
     guard elapsedDuration >= 60 * 60, windowDuration > 0 else {
@@ -265,82 +281,20 @@ enum UsagePaceCalculator {
     }
 
     let elapsedPercent = max(0, min(100, elapsedDuration / windowDuration * 100))
-    let paceDifference = Double(usageWindow.usedPercent) - elapsedPercent
+    let usedPercent = usageWindow.boundedUsedPercent
+    let paceDifference = Double(usedPercent) - elapsedPercent
     if paceDifference > 5 {
-      return "기준보다 빠름 · 사용 \(usageWindow.usedPercent)% / 경과 \(Int(elapsedPercent.rounded()))%"
+      return "기준보다 빠름 · 사용 \(usedPercent)% / 경과 \(Int(elapsedPercent.rounded()))%"
     }
     if paceDifference < -5 {
-      return "여유 · 사용 \(usageWindow.usedPercent)% / 경과 \(Int(elapsedPercent.rounded()))%"
+      return "여유 · 사용 \(usedPercent)% / 경과 \(Int(elapsedPercent.rounded()))%"
     }
-    return "적정 · 사용 \(usageWindow.usedPercent)% / 경과 \(Int(elapsedPercent.rounded()))%"
-  }
-}
-
-// 앱 서버 stdout을 스레드 안전하게 수집하고 사용량 응답 도착을 알림
-private final class AppServerOutputBuffer: @unchecked Sendable {
-  let rateLimitResponseReceived = DispatchSemaphore(value: 0)
-
-  private let lock = NSLock()
-  private var outputData = Data()
-  private var didSignalResponse = false
-
-  func append(_ responseData: Data) {
-    lock.lock()
-    outputData.append(responseData)
-    let hasRateLimitResponse = containsRateLimitResponse(in: outputData)
-    let shouldSignalResponse = hasRateLimitResponse && !didSignalResponse
-    if shouldSignalResponse {
-      didSignalResponse = true
-    }
-    lock.unlock()
-
-    if shouldSignalResponse {
-      rateLimitResponseReceived.signal()
-    }
-  }
-
-  // JSON Lines를 구조적으로 해석해 사용량 응답 도착 여부 확인
-  private func containsRateLimitResponse(in responseData: Data) -> Bool {
-    responseData.split(separator: 0x0A).contains { responseLine in
-      guard let responseObject = try? JSONSerialization.jsonObject(with: Data(responseLine)) as? [String: Any],
-        let responseId = responseObject["id"] as? NSNumber
-      else {
-        return false
-      }
-      return responseId.intValue == 2
-    }
-  }
-
-  func snapshot() -> Data {
-    lock.lock()
-    defer { lock.unlock() }
-    return outputData
-  }
-}
-
-// Codex 앱 서버 사용량 조회 오류
-enum RateLimitFetchError: LocalizedError, Sendable {
-  case codexExecutableNotFound
-  case appServerFailed
-  case invalidResponse
-  case usageWindowNotFound
-
-  var errorDescription: String? {
-    switch self {
-    case .codexExecutableNotFound:
-      return "Codex CLI를 찾을 수 없습니다."
-    case .appServerFailed:
-      return "Codex 사용량 조회에 실패했습니다."
-    case .invalidResponse:
-      return "Codex 사용량 응답을 해석할 수 없습니다."
-    case .usageWindowNotFound:
-      return "기간을 확인할 수 있는 사용량 창을 찾을 수 없습니다."
-    }
+    return "적정 · 사용 \(usedPercent)% / 경과 \(Int(elapsedPercent.rounded()))%"
   }
 }
 
 // 설치된 Codex 앱 서버에서 사용량을 조회
-private enum CodexRateLimitClient {
+enum CodexRateLimitClient {
   static func fetchUsage() async -> Result<CodexUsageSnapshot, RateLimitFetchError> {
     let preferredPath = UserDefaults.standard.string(forKey: CodexCLI.executablePathPreferenceKey)
     return await Task.detached(priority: .utility) {
@@ -358,48 +312,13 @@ private enum CodexRateLimitClient {
   }
 
   // Codex 앱 서버 JSON-RPC 요청 실행
-  private static func readUsage(using cli: CodexCLI) throws -> CodexUsageSnapshot {
+  static func readUsage(using cli: CodexCLI) throws -> CodexUsageSnapshot {
     let appServerProcess = Process()
     appServerProcess.executableURL = cli.executable
     appServerProcess.arguments = ["app-server", "--stdio"]
     appServerProcess.environment = cli.environment
 
-    let standardInput = Pipe()
-    let standardOutput = Pipe()
-    let outputBuffer = AppServerOutputBuffer()
-    appServerProcess.standardInput = standardInput
-    appServerProcess.standardOutput = standardOutput
-    appServerProcess.standardError = FileHandle.nullDevice
-    standardOutput.fileHandleForReading.readabilityHandler = { outputHandle in
-      let responseData = outputHandle.availableData
-      if !responseData.isEmpty {
-        outputBuffer.append(responseData)
-      }
-    }
-
-    try appServerProcess.run()
-    standardInput.fileHandleForWriting.write(appServerRequests())
-    let responseWaitResult = outputBuffer.rateLimitResponseReceived.wait(
-      timeout: .now() + appServerRequestTimeout
-    )
-    try? standardInput.fileHandleForWriting.close()
-
-    let terminationDeadline = Date().addingTimeInterval(appServerRequestTimeout)
-    while appServerProcess.isRunning, Date() < terminationDeadline {
-      Thread.sleep(forTimeInterval: 0.05)
-    }
-
-    if appServerProcess.isRunning {
-      appServerProcess.terminate()
-      throw RateLimitFetchError.appServerFailed
-    }
-
-    standardOutput.fileHandleForReading.readabilityHandler = nil
-    let outputData = outputBuffer.snapshot()
-    guard responseWaitResult == .success, appServerProcess.terminationStatus == 0 else {
-      throw RateLimitFetchError.appServerFailed
-    }
-
+    let outputData = try CodexAppServerTransport.exchange(appServerRequests(), with: appServerProcess)
     let parsedResponse = try RateLimitParser.parseAppServerResponse(from: outputData)
     let usageWindow = try RateLimitParser.selectUsageWindow(from: parsedResponse.rateLimits.rateLimits)
     let resetCredits = parsedResponse.rateLimits.rateLimitResetCredits
@@ -549,7 +468,7 @@ final class UsageStore: ObservableObject {
       switch fetchResult {
       case .success(let usageSnapshot):
         let usageWindow = usageSnapshot.usageWindow
-        let remainingPercentage = max(0, min(100, 100 - usageWindow.usedPercent))
+        let remainingPercentage = usageWindow.remainingPercentage
         let usageChanged = self.remainingPercentage != nil && self.remainingPercentage != remainingPercentage
         self.retryTimer?.invalidate()
         self.retryTimer = nil
@@ -1429,6 +1348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private func showSetup() {
     if usageStore.shouldRefreshOnMenuOpen { usageStore.refreshUsage() }
+    if setupWindow?.isVisible != true { claudeMenu.resetConnectionCheck() }
     claudeMenu.refresh()
     if setupWindow == nil {
       let height = min(610, max(400, (NSScreen.main?.visibleFrame.height ?? 660) - 50))
@@ -1801,10 +1721,14 @@ private struct UsageBarSetupContent: View {
 
   private var claudeStatus: String {
     guard claudeEnabled else { return "메뉴바 표시 꺼짐" }
-    guard let snapshot = claudeMenu.snapshot?.active(at: .now), let window = snapshot.sevenDay ?? snapshot.fiveHour
+    let claudeCheck = claudeMenu.connectionCheck
+    if claudeCheck == .awaitingCapture { return "새 사용량 수신 대기 중" }
+    guard let snapshot = claudeMenu.snapshot?.active(at: .now),
+      let window = snapshot.sevenDay ?? snapshot.fiveHour
     else { return "상태줄에서 사용량을 기다리는 중" }
     let period = snapshot.sevenDay == nil ? "5시간" : "주간"
-    return "연결됨 · \(period) \(window.remainingPercentage)% 남음"
+    let label = claudeCheck == .verified ? "수신 확인됨" : "저장된 기록"
+    return "\(label) · \(period) \(window.remainingPercentage)% 남음"
   }
 
   private func copy(_ text: String) -> Bool {
@@ -1817,21 +1741,26 @@ private struct UsageBarSetupContent: View {
     UsageBarSetupView(
       codexStatus: codexStatus, codexExecutablePath: codexExecutablePath,
       isCodexRefreshing: usageStore.isRefreshing, claudeStatus: claudeStatus, claudeEnabled: claudeEnabled,
+      claudeCheck: claudeMenu.connectionCheck, claudeLastReceivedAt: claudeMenu.lastReceivedAt,
       onSetCodexExecutablePath: setCodexExecutablePath,
       onRefreshCodex: { usageStore.refreshUsage() },
-      onRefreshClaude: { claudeMenu.refresh() },
+      onCheckClaude: claudeMenu.checkConnection,
       onEnableClaude: onEnableClaude,
       onCopyClaudeCommand: {
         guard let executable = Bundle.main.executableURL,
           let settings = try? ClaudeUsageSnapshot.statusLineSettings(executable: executable)
         else { return false }
-        return copy(settings)
+        let copied = copy(settings)
+        if copied { claudeMenu.resetConnectionCheck() }
+        return copied
       },
       onCopySetupRequest: {
         guard let executable = Bundle.main.executableURL,
           let request = try? UsageBarSetupRequest.text(executable: executable)
         else { return false }
-        return copy(request)
+        let copied = copy(request)
+        if copied { claudeMenu.resetConnectionCheck() }
+        return copied
       },
       onClose: onClose
     )
