@@ -50,6 +50,45 @@ struct UsageAnalyticsTests {
     #expect(parser.records.map(\.outputTokens).reduce(0, +) == 60)
   }
 
+  @Test("Unusable modern usage leaves same-turn legacy usage creditable")
+  func unusableModernUsageFallsBackToLegacy() throws {
+    for modernUsage in [usage(0, 0), ["input_tokens": 300_000]] {
+      var parser = UsageAnalyticsParser(cutoff: now.addingTimeInterval(-3600), now: now)
+      parser.beginFile(identity: "session")
+      try feed(&parser, type: "turn_context", payload: ["turn_id": "turn", "model": "example"])
+      try legacy(&parser, total: usage(300_000, 20_000), last: usage(300_000, 20_000))
+      try feed(&parser, type: "token_usage_record", payload: ["response_id": "empty", "usage": modernUsage])
+
+      let record = try #require(parser.records.first)
+      #expect(parser.records.count == 1)
+      #expect(record.inputTokens == 300_000)
+      #expect(record.outputTokens == 20_000)
+      #expect(parser.invalidRecordCount == (modernUsage.count == 1 ? 1 : 0))
+    }
+  }
+
+  @Test("Fractional and whole-second ISO timestamps can alternate within a file")
+  func parsesMixedTimestampPrecision() throws {
+    var parser = UsageAnalyticsParser(cutoff: now.addingTimeInterval(-3600), now: now)
+    parser.beginFile(identity: "session")
+    let inputs: [(String, TimeInterval)] = [
+      ("2027-01-15T07:59:57Z", -3),
+      ("2027-01-15T07:59:58.500Z", -1.5),
+      ("2027-01-15T16:59:59+09:00", -1),
+    ]
+    for (timestamp, _) in inputs {
+      let row = try JSONSerialization.data(withJSONObject: [
+        "type": "token_usage_record",
+        "timestamp": timestamp,
+        "payload": ["response_id": timestamp, "usage": usage(100, 20)],
+      ])
+      parser.consume(row)
+    }
+
+    #expect(parser.invalidRecordCount == 0)
+    #expect(parser.records.map(\.timestamp) == inputs.map { now.addingTimeInterval($0.1) })
+  }
+
   @Test("Out-of-window and future observations are excluded")
   func rangeAndMalformed() throws {
     var parser = UsageAnalyticsParser(cutoff: now.addingTimeInterval(-3600), now: now)
@@ -121,6 +160,35 @@ struct UsageAnalyticsTests {
     }
     #expect(parser.records.count == 3)
     #expect(parser.records.map(\.inputTokens).reduce(0, +) == 300)
+  }
+
+  @Test("Collection loading credits a legacy turn when its modern observation has no tokens")
+  func collectionCreditsLegacyWhenModernIsEmpty() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let timestamp = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 2)
+    let timestampString = ISO8601DateFormatter().string(from: timestamp)
+    let existing = usage(300_000, 20_000)
+    let rows: [(String, [String: Any])] = [
+      ("session_meta", ["id": "fixture"]),
+      ("turn_context", ["turn_id": "turn"]),
+      ("event_msg", ["type": "token_count", "info": ["total_token_usage": existing, "last_token_usage": existing]]),
+      ("token_usage_record", ["response_id": "empty", "usage": usage(0, 0)]),
+    ]
+    var log = Data()
+    for (type, payload) in rows {
+      try log.append(
+        JSONSerialization.data(withJSONObject: ["timestamp": timestampString, "type": type, "payload": payload]))
+      log.append(10)
+    }
+    try log.write(to: directory.appending(path: "rollout-fixture.jsonl"))
+
+    let result = await UsageAnalyticsLoader.loadForCats(
+      roots: [directory], since: timestamp.addingTimeInterval(-60), now: timestamp)
+    #expect(result.samples.map(\.tokens) == [320_000])
+    #expect(result.status == nil)
   }
 
   @Test("A cached Codex file becomes creditable when its newest record arrives")

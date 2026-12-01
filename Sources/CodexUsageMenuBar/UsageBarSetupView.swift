@@ -7,9 +7,11 @@ struct UsageBarSetupView: View {
   let isCodexRefreshing: Bool
   let claudeStatus: String
   let claudeEnabled: Bool
+  let claudeCheck: ClaudeUsageConnectionCheck
+  let claudeLastReceivedAt: Date?
   let onSetCodexExecutablePath: (String?) -> Bool
   let onRefreshCodex: () -> Void
-  let onRefreshClaude: () -> Void
+  let onCheckClaude: () -> Void
   let onEnableClaude: () -> Void
   let onCopyClaudeCommand: () -> Bool
   let onCopySetupRequest: () -> Bool
@@ -88,7 +90,7 @@ struct UsageBarSetupView: View {
       VStack(alignment: .leading, spacing: 9) {
         status(codexStatus)
 
-        Text("Codex CLI에 로그인한 다음 새로고침을 누르세요. 처음이라면 CLI 설치 후 터미널에서 로그인하세요.")
+        Text("터미널에서 ChatGPT 계정으로 로그인한 뒤 새로고침을 누르세요.")
           .fixedSize(horizontal: false, vertical: true)
         code("codex login")
 
@@ -144,15 +146,25 @@ struct UsageBarSetupView: View {
         status(claudeStatus)
 
         if claudeEnabled {
-          Text("상태줄을 설정한 뒤 Claude Code에서 응답을 한 번 받고 연결을 확인하세요.")
-            .fixedSize(horizontal: false, vertical: true)
+          if let claudeLastReceivedAt {
+            Text("마지막 수신 \(claudeLastReceivedAt.formatted(date: .abbreviated, time: .shortened))")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+          if claudeCheck == .awaitingCapture {
+            Text("Claude Code에서 응답을 한 번 받아 주세요. 상태줄에 5시간 또는 주간 한도를 제공하는 계정이 필요합니다.")
+              .fixedSize(horizontal: false, vertical: true)
+          } else if claudeCheck == .notStarted {
+            Text("상태줄을 설정한 뒤 연결 확인을 시작하세요.")
+              .fixedSize(horizontal: false, vertical: true)
+          }
           HStack {
             Button(claudeSettingsCopied == true ? "상태줄 설정 복사됨" : "상태줄 설정 복사") {
               claudeSettingsCopied = onCopyClaudeCommand()
               if claudeSettingsCopied == true { setupRequestCopied = nil }
             }
             .accessibilityIdentifier("usagebar.setup.copyClaude")
-            Button("연결 확인", action: onRefreshClaude)
+            Button(claudeCheckButtonTitle, action: onCheckClaude)
               .accessibilityIdentifier("usagebar.setup.refreshClaude")
           }
           if claudeSettingsCopied == false {
@@ -179,17 +191,31 @@ struct UsageBarSetupView: View {
     }
   }
 
+  private var claudeCheckButtonTitle: String {
+    switch claudeCheck {
+    case .notStarted: "연결 확인 시작"
+    case .awaitingCapture: "지금 수신 확인"
+    case .verified: "다시 연결 확인"
+    }
+  }
+
   private var claudeManualSettings: some View {
     DisclosureGroup("상태줄 직접 설정") {
       VStack(alignment: .leading, spacing: 7) {
-        Text("`~/.claude/settings.json`이 새 파일이거나 비어 있다면 복사한 JSON을 붙여넣으세요. 다른 설정만 있는 파일에는 `statusLine` 항목을 추가하세요.")
+        Text(
+          "사용할 Claude Code 세션에서 `/status`를 실행해 불러온 설정을 확인하세요. 사용자 설정은 기본적으로 `~/.claude/settings.json`에 있고, `CLAUDE_CONFIG_DIR`을 쓰면 해당 폴더의 `settings.json`을 확인하세요."
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        Text("이미 상태줄을 쓰고 있다면 적용 중인 설정에서 기존 명령을 유지하세요. 조직 정책에서 상태줄을 지정하거나 제한하면 관리자에게 문의하세요.")
           .fixedSize(horizontal: false, vertical: true)
-        Text("이미 상태줄을 쓰고 있다면 기존 `command` 값 전체를 보관하고 아래 안내를 따라 주세요.")
+        Text("새 파일에는 복사한 JSON을 붙여넣고, 다른 설정이 있는 파일에는 `statusLine` 항목만 추가하세요.")
           .fixedSize(horizontal: false, vertical: true)
         Link(
           "기존 Claude 상태줄 유지 방법",
           destination: URL(
             string: "https://github.com/Harmon96/usagebar-for-codex#기존-상태줄을-유지하는-방법")!)
+        Link(
+          "Claude 설정 우선순위", destination: URL(string: "https://code.claude.com/docs/en/settings#settings-precedence")!)
       }
       .padding(.vertical, 4)
     }

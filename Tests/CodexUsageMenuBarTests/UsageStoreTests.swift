@@ -56,12 +56,12 @@ struct UsageStoreTests {
     #expect(store.lastErrorMessage == nil)
   }
 
-  @Test("Failure without a successful snapshot is unavailable")
+  @Test("API-key sign-in without a snapshot surfaces the ChatGPT login instruction")
   func firstFailureIsUnavailable() async throws {
     let (defaults, suite) = try isolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = UsageStore(
-      userDefaults: defaults, fetchUsage: { .failure(.usageWindowNotFound) }, automaticallyRefresh: false
+      userDefaults: defaults, fetchUsage: { .failure(.chatGPTLoginRequired) }, automaticallyRefresh: false
     )
 
     await store.refreshUsage()?.value
@@ -69,7 +69,7 @@ struct UsageStoreTests {
     #expect(store.dataStatus == .unavailable)
     #expect(store.remainingPercentage == nil)
     #expect(store.lastRefreshedAt == nil)
-    #expect(store.lastErrorMessage != nil)
+    #expect(store.lastErrorMessage?.contains("ChatGPT 계정으로 로그인") == true)
     #expect(defaults.data(forKey: "persistedUsageSnapshot") == nil)
   }
 
@@ -121,6 +121,21 @@ struct UsageStoreTests {
     await restored.refreshUsage()?.value
     #expect(restored.dataStatus == .stale)
     #expect(restored.remainingPercentage == 28)
+  }
+
+  @Test("Menu bar preferences saved by the preview are restored")
+  func restoresPreferencesFromPreview() throws {
+    let (defaults, suite) = try isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("twoMinutes", forKey: "refreshPolicy")
+    defaults.set("percentageOnly", forKey: "menuBarDisplayMode")
+
+    let reopened = UsageStore(
+      userDefaults: defaults, fetchUsage: { .failure(.appServerFailed) }, automaticallyRefresh: false
+    )
+
+    #expect(reopened.refreshPolicy == .twoMinutes)
+    #expect(reopened.menuBarDisplayMode == .percentageOnly)
   }
 
   @Test("Legacy and invalid-duration caches cannot masquerade as weekly data")

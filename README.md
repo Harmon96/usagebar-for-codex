@@ -4,54 +4,76 @@
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-000000?logo=apple&logoColor=white)
 [![MIT License](https://img.shields.io/github/license/Harmon96/usagebar-for-codex)](./LICENSE)
 
-macOS 메뉴바에서 Codex와 Claude Code의 남은 한도를 보고, 평소에 쓰는 AI 도구의 토큰 기록으로 고양이를 키웁니다.
+Codex나 Claude Code를 얼마나 더 쓸 수 있는지 Mac 메뉴바에서 확인하세요. 평소처럼 코딩하면 새로 쓴 토큰으로 바탕화면 고양이가 자랍니다. 도감에는 102종의 고양이가 있습니다.
 
-[**macOS용 DMG 다운로드 (프리뷰)**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg) · [설치 방법](#처음-시작하기) · [에이전트에 설치 맡기기](#에이전트에-설치-맡기기) · [바탕화면 고양이](#바탕화면-고양이)
+**macOS 15 이상 · Apple Silicon과 Intel 공용 · Apple 미공증 공개 프리뷰**
+
+[**최신 프리뷰 다운로드 (v1.0.0-preview.2)**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.2/UsageBar.dmg) · [릴리스 노트](https://github.com/Harmon96/usagebar-for-codex/releases/tag/v1.0.0-preview.2) · [모든 릴리스](https://github.com/Harmon96/usagebar-for-codex/releases)
+
+## 처음 시작하기
+
+1. 위 **최신 프리뷰 다운로드**를 눌러 `UsageBar.dmg`를 받으세요. GitHub의 **Releases**에서 찾으려면 가장 최근 **Pre-release**의 **Assets**를 여세요.
+2. DMG를 열고 **UsageBar**를 옆의 **Applications(응용 프로그램)** 폴더로 드래그하세요.
+3. Finder의 **응용 프로그램**에서 **UsageBar**를 여세요. 화면 오른쪽 위 메뉴바에서 UsageBar 아이콘을 누르면 **홈**에 상자가 보입니다. 고양이 수집은 첫 실행부터 켜져 있습니다.
+4. 홈의 **Codex·Claude Code 연결 안내**에서 평소 쓰는 도구를 연결하세요. [직접 연결하기](#ai-도구-연결) · [에이전트에 설치 맡기기](#에이전트에-설치-맡기기)
+
+**처음 열 때 macOS가 차단하나요?** 이 프리뷰는 Apple 공증을 받지 않아 Gatekeeper가 개발자를 확인할 수 없다는 경고를 표시할 수 있습니다. 이 저장소에서 받은 파일인지 확인하고 실행을 원하면 **시스템 설정 → 개인정보 보호 및 보안**에서 해당 앱의 **그래도 열기**를 선택하세요. [Apple의 macOS 앱 실행 안내](https://support.apple.com/ko-kr/102445)
+
+<details>
+<summary>받은 파일 확인하기 · 기존 버전 업데이트하기</summary>
+
+[프리뷰 릴리스의 Assets](https://github.com/Harmon96/usagebar-for-codex/releases/tag/v1.0.0-preview.2)에서 `UsageBar.dmg.sha256`을 DMG와 같은 폴더에 받으세요. 터미널에서 그 폴더로 이동해 아래 명령을 실행하면 파일이 일치할 때 `UsageBar.dmg: OK`가 표시됩니다.
+
+```sh
+shasum -a 256 -c UsageBar.dmg.sha256
+```
+
+업데이트할 때는 실행 중인 UsageBar를 종료하고 새 DMG에서 **응용 프로그램**에 있는 앱을 교체하세요. 고양이와 성장 기록은 Mac의 Application Support에, 메뉴바 설정은 macOS 사용자 설정에 보관됩니다.
+
+</details>
 
 <p>
   <img src="./docs/screenshots/collection-home.png" width="250" alt="매일 쌓인 토큰으로 고등어 고양이를 키우는 UsageBar 홈 화면">
   <img src="./docs/screenshots/collection-catalog.png" width="250" alt="고양이 종류별 수집 현황과 고양이 카드가 있는 도감">
 </p>
 
-샘플 수집 기록을 넣어 렌더링한 UsageBar 화면입니다.
-
-## 처음 시작하기
-
-macOS 15 이상에서 사용할 수 있습니다. 같은 DMG로 Apple Silicon과 Intel Mac에 설치할 수 있습니다.
-
-1. [**UsageBar.dmg 받기**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg)
-2. DMG를 열고 **UsageBar**를 **응용 프로그램**으로 드래그하세요.
-3. **응용 프로그램 → UsageBar**를 실행하세요. 화면 오른쪽 위 메뉴바 아이콘을 클릭하면 고양이 수집이 열립니다.
-
-현재 배포본은 **Apple 미공증 프리뷰**입니다. macOS가 첫 실행을 차단하면 파일 출처를 확인한 뒤 Apple 안내에 따라 앱을 열 수 있는지 확인하세요. [Apple의 macOS 앱 실행 안내](https://support.apple.com/ko-kr/102445) · [프리뷰 릴리스 정보](https://github.com/Harmon96/usagebar-for-codex/releases/tag/v1.0.0-preview.1)
-
-업데이트할 때는 UsageBar를 종료한 뒤 새 DMG에서 앱을 복사하세요. 고양이 기록은 앱 밖의 Application Support 폴더에 저장됩니다.
+샘플 기록으로 본 홈과 도감입니다. [바탕화면에서 움직이는 고양이 보기](#바탕화면-고양이)
 
 ### 에이전트에 설치 맡기기
 
-아래 문장을 복사해 UsageBar를 사용할 Mac에서 실행 중인 코딩 에이전트에 붙여넣으세요.
+UsageBar를 사용할 Mac에서 Codex나 Claude Code를 열고 아래 요청을 그대로 붙여넣으세요.
 
 ```text
-이 Mac에 UsageBar를 설치하고, 제가 사용하는 Codex 또는 Claude Code를 연결해 주세요.
+이 Mac에 UsageBar 공개 프리뷰를 설치하고 제가 쓰는 도구를 연결해 주세요.
+공식 저장소는 https://github.com/Harmon96/usagebar-for-codex 입니다.
 
-1. macOS 15 이상인지 확인하고 `https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg`에서 프리뷰 DMG를 받으세요. DMG를 열고 `UsageBar.app`을 응용 프로그램에 설치해 실행해 주세요. 기존 앱을 갱신할 때는 고양이 기록과 앱 설정을 보존해 주세요. Apple 미공증 프리뷰라서 macOS가 실행을 차단하면 제가 직접 확인할 수 있게 알려 주세요.
-2. 화면 오른쪽 위 메뉴바에서 UsageBar를 클릭하고 **도구 연결 안내**를 여는 방법을 알려 주세요. 사용할 도구가 둘 중 무엇인지 모르면 한 번 물어봐 주세요.
-3. **Codex**는 `codex login status`로 확인하세요. 로그인 화면은 제가 직접 완료하겠습니다. 터미널에서만 CLI가 보이면 `command -v codex` 경로를 앱의 **CLI 경로 직접 지정**에서 적용하도록 안내해 주세요.
-4. **Claude Code**는 앱에서 복사한 연결 요청 또는 저장소 README의 **Claude Code 사용량 추가**를 따라 주세요. 기존 `~/.claude/settings.json`과 상태줄 출력이 계속 동작하도록 원래 명령과 옵션을 보존해 주세요. 계정 비밀번호, API 키, 토큰은 채팅에 요청하지 마세요.
-5. 메뉴바에 연결한 도구의 잔여율이 표시되는지 확인해 주세요. Claude Code는 연결 후 응답을 한 번 받아야 합니다. 설치나 연결이 막히면 확인한 오류를 알려 주세요.
+1. macOS 15 이상인지 확인해 주세요. 저장소의 Releases에서 가장 최근에 공개된 Pre-release를 찾아
+   같은 릴리스의 UsageBar.dmg와 UsageBar.dmg.sha256을 받아 주세요.
+   두 파일이 있는 폴더에서 shasum -a 256 -c UsageBar.dmg.sha256 결과가 OK일 때 설치해 주세요.
+2. 기존 UsageBar가 실행 중이면 종료한 뒤, DMG의 UsageBar.app을 응용 프로그램에 복사해 열어 주세요.
+   업데이트라면 고양이 기록과 설정을 보존해 주세요. 미공증 앱이라 macOS가 차단하면 제가 직접 확인하겠습니다.
+3. 제가 쓸 도구를 확인해 주세요. Codex는 codex login status로 ChatGPT 계정 로그인 여부를 확인하고,
+   앱의 ‘도구 연결 안내’에서 ‘새로고침’을 누른 뒤 잔여율이 보이는지 확인해 주세요.
+   앱이 CLI를 찾지 못하면 command -v codex로 확인한 경로를 ‘CLI 경로 직접 지정’에서 적용해 주세요.
+4. Claude Code를 쓴다면 ‘Claude 사용량 켜기’를 누르고, 실제 세션의 /status에서 설정 출처를 확인해 주세요.
+   ‘상태줄 설정 복사’의 명령을 적용할 때 기존 상태줄과 옵션은 유지해 주세요. 조직 정책이 관리하는 설정이면 알려 주세요.
+   ‘연결 확인 시작’을 누른 뒤 Claude Code에서 응답을 한 번 받고 ‘수신 확인됨’이 뜨는지 확인해 주세요.
+5. 로그인과 인증 정보 입력은 제가 직접 하겠습니다. 마지막에 설치한 버전과 연결 결과를 알려 주세요.
 ```
 
 ### AI 도구 연결
 
-**화면 오른쪽 위 메뉴바**에서 UsageBar 아이콘을 클릭하세요. UsageBar는 메뉴바에서 열리며, 처음에는 **홈**에 상자가 표시됩니다. **Codex·Claude Code 연결 안내** 또는 상단 **?** 버튼을 누르고 평소 쓰는 도구만 연결하세요.
+연결 안내는 홈의 **Codex·Claude Code 연결 안내** 또는 수집 창 오른쪽 위의 **?** 버튼에서 다시 열 수 있습니다.
 
 설치를 마친 뒤 연결만 맡기려면 앱의 **연결 요청 복사**를 누르고 같은 Mac에서 실행 중인 코딩 에이전트에 붙여넣으세요. 요청문에 현재 실행 중인 UsageBar의 경로가 포함됩니다.
 
-- **Codex**를 이미 쓰고 있다면 **새로고침**을 눌러 잔여율을 확인하세요. 로그인이 필요하면 터미널에서 `codex login`을 마치고, 앱이 CLI를 찾지 못하면 연결 안내에서 실행 파일 경로를 지정하세요. [Codex 설치 안내](https://github.com/openai/codex#quickstart) · [경로 지정 방법](#codex-cli를-찾을-수-없음)
-- **Claude Code**를 쓴다면 **Claude 사용량 켜기 → 상태줄 설정 복사**를 누르고 설정 파일에 추가하세요. Claude Code에서 응답을 한 번 받은 뒤 **연결 확인**을 누르세요. [Claude Code 연결 순서](#claude-code-사용량-추가)
+- **Codex**는 ChatGPT 계정으로 로그인한 뒤 **새로고침**을 눌러 잔여율을 확인하세요. API 키로 로그인한 상태라면 터미널에서 `codex login`으로 ChatGPT 계정을 연결하세요. 앱이 CLI를 찾지 못하면 연결 안내에서 실행 파일 경로를 지정하세요. [Codex 설치 안내](https://github.com/openai/codex#quickstart) · [경로 지정 방법](#codex-cli를-찾을-수-없음)
+- **Claude Code**는 **Claude 사용량 켜기 → 상태줄 설정 복사**를 누르고 Claude Code 설정에 추가하세요. UsageBar에서 **연결 확인 시작**을 누른 뒤 Claude Code에서 응답을 한 번 받으세요. [Claude Code 연결 순서](#claude-code-사용량-추가)
 - **다른 도구**를 쓴다면 **설정 → 추적할 도구**에서 고르세요. 도구를 켠 뒤 새로 쌓인 로컬 토큰부터 고양이 성장에 반영됩니다.
 
 <img src="./docs/screenshots/getting-started.png" width="400" alt="연결 요청을 복사하고 Codex와 Claude Code의 상태를 확인하는 도구 연결 안내 창">
+
+샘플 연결 상태를 표시한 화면입니다.
 
 첫 고양이는 **보통** 속도에서 새로 기록된 토큰이 50만 개에 도달하면 만날 수 있습니다. 평소처럼 사용하다가 **홈**에서 상자 아래 진행률을 확인하세요. [고양이 수집](#고양이-수집)
 
@@ -83,11 +105,11 @@ Mac을 켤 때 UsageBar를 함께 열려면 **사용량 → Codex 한도 → 로
 
 ## 고양이 수집
 
-성장 속도가 **보통**일 때 수집을 시작한 뒤 50만 토큰을 쓰면 상자에서 새끼 고양이를 만납니다. 이후 200만 토큰을 더 쓰면 성묘가 되고, 500만 토큰을 더 쓰면 정착합니다. 정착한 고양이는 도감에 남고 다음 상자가 나타납니다.
+성장 속도가 **보통**일 때 추적 중인 도구에서 50만 토큰을 쓰면 상자에서 새끼 고양이를 만납니다. 이후 200만 토큰을 더 쓰면 성묘가 되고, 500만 토큰을 더 쓰면 정착합니다. 정착한 고양이는 도감에 남고 다음 상자가 나타납니다.
 
 도감에는 생활 고양이 12종, 실제 품종 82종, 판타지 고양이 8종이 있습니다. 도감 상세에서 고른 대표 고양이는 메뉴바와 바탕화면에 표시됩니다. [TICA 2026년 6월 Championship 품종 목록](https://tica.org/wp-content/uploads/2026/06/Standing-Rules-Version-C-3-June-2026.pdf)
 
-- **사용량**에서 원래 Codex 상세와 추적 도구별 합계, 활동 달력, 회고를 볼 수 있습니다.
+- **사용량**에서 Codex 한도와 추적 도구별 합계, 활동 달력, 회고를 볼 수 있습니다.
 - **가방과 상점**에서는 100만 토큰마다 쌓이는 코인으로 간식, 장난감, 반짝 부적, 등급별 상자를 구입하고 사용할 수 있습니다.
 - **설정**에서 성장 속도, 상점 가격, 메뉴바 표시, 추적할 도구와 추가 폴더를 고릅니다. 수집을 쉬려면 **수집 끄기**를 누르세요. 다시 실행해도 꺼진 상태를 기억합니다.
 - **설정 → 수집 저장**에서 백업, 내보내기, 복원을 할 수 있습니다. 수집 기록은 `~/Library/Application Support/app.usagebar.menubar/cats/` 아래에 저장되며 백업에는 성장, 도감, 코인, 가방과 중복 적립 방지 기록이 함께 들어갑니다.
@@ -127,16 +149,18 @@ Claude Code가 상태줄에 5시간·주간 한도를 전달하는 계정에서 
 
 1. UsageBar 메뉴의 **도구 연결 안내**를 열고 **Claude 사용량 켜기**를 누릅니다.
 2. **상태줄 설정 복사**를 누릅니다. 복사한 JSON에는 실행 중인 UsageBar의 실제 앱 경로가 들어 있습니다.
-3. `~/.claude/settings.json`을 편집합니다. 새 파일이면 전체 JSON을 붙여 넣습니다. 기존 설정 파일이라면 바깥 중괄호 안에 `statusLine` 항목만 추가합니다. 이미 상태줄을 쓰고 있다면 아래 래퍼 방식을 사용하세요.
-4. Claude Code에서 응답을 한 번 받습니다. 메뉴바의 **Claude —**가 잔여율로 바뀌는지 확인하세요. 메뉴를 열면 즉시 다시 읽고, 평소에는 15초마다 확인합니다.
+3. 실제로 쓰는 Claude Code 세션에서 `/status`를 열고 **Setting sources**를 확인하세요. 쓸 설정에서 `statusLine`을 추가합니다. 새 파일에는 전체 JSON을 붙여 넣고 나머지 설정이 있는 파일에는 바깥 중괄호 안에 `statusLine` 항목만 추가하세요. 이미 상태줄을 쓰면 아래 래퍼 방식을 사용합니다.
+4. UsageBar에서 **연결 확인 시작**을 누른 뒤 Claude Code에서 응답을 한 번 받으세요. UsageBar에 **수신 확인됨**과 새 수신 시각이 표시되면 연결된 상태입니다. **지금 수신 확인**을 누르면 즉시 캐시를 읽고, 평소에는 15초마다 확인합니다.
+
+사용자 설정은 기본적으로 `~/.claude/settings.json`입니다. Claude Code 실행 환경에 `CLAUDE_CONFIG_DIR`을 지정했다면 해당 폴더의 `settings.json`을 확인하세요. `/status`는 설정 출처를 보여줍니다. 같은 항목이 여러 곳에 있다면 관리 설정, `--settings`, 프로젝트 로컬 설정, 프로젝트 공유 설정, 사용자 설정 순으로 적용됩니다. 프로젝트 공유 상태줄을 개인 세션에서 유지하려면 기존 상태줄 설정을 프로젝트 로컬 설정에 복사한 뒤 래퍼를 지정하세요. 조직 정책이 상태줄을 지정하거나 차단하면 관리자에게 적용 가능 여부를 확인하세요. [Claude 설정 우선순위](https://code.claude.com/docs/en/settings#settings-precedence) · [환경 변수](https://code.claude.com/docs/en/env-vars)
 
 Claude 토큰으로 고양이를 키우는 기능은 **설정 → 추적할 도구 → Claude Code**에서 설정합니다. 도구 연결 안내에서 사용량 표시를 켜면 이 추적도 함께 켜집니다.
 
 ### 기존 상태줄을 유지하는 방법
 
 1. 지금 쓰는 `statusLine.command` 값을 따로 복사해 두세요. `python3`, `node`처럼 스크립트를 실행하는 명령과 뒤에 붙은 옵션까지 포함합니다.
-2. 아래 래퍼를 `~/.claude/usagebar-statusline.sh`에 저장하세요. 첫 번째 파이프 뒤의 UsageBar 명령은 **상태줄 설정 복사**로 가져온 `command` 값으로 바꾸세요. `python3 …` 줄 전체는 1단계에서 복사한 기존 명령으로 바꾸세요. 래퍼가 같은 JSON을 두 명령에 전달하고 기존 상태줄의 출력을 표시합니다.
-3. `~/.claude/settings.json`의 `statusLine.command` 값만 `/bin/bash ~/.claude/usagebar-statusline.sh`로 바꾸세요. `padding`, `refreshInterval` 같은 설정은 그대로 두세요. Claude Code에서 응답을 받아 기존 상태줄과 UsageBar의 잔여율을 확인하세요.
+2. 아래 래퍼를 Claude Code가 실행할 수 있는 곳에 저장하세요. 기본 사용자 설정을 쓴다면 `~/.claude/usagebar-statusline.sh`에 둘 수 있습니다. 첫 번째 파이프 뒤의 UsageBar 명령은 **상태줄 설정 복사**로 가져온 `command` 값으로 바꾸세요. `python3 …` 줄 전체는 1단계에서 복사한 기존 명령으로 바꾸세요. 래퍼가 같은 JSON을 두 명령에 전달하고 기존 상태줄의 출력을 표시합니다.
+3. 적용할 설정의 `statusLine.command` 값에 `/bin/bash '/래퍼의/전체/경로/usagebar-statusline.sh'`를 지정하세요. `padding`, `refreshInterval` 같은 설정은 그대로 두세요. UsageBar에서 **연결 확인 시작**을 누른 뒤 Claude Code에서 응답을 받아 기존 상태줄과 UsageBar의 새 수신 시각을 확인하세요.
 
 ```bash
 #!/bin/bash
@@ -154,7 +178,7 @@ printf '%s' "$usagebar_statusline_input" | (
 
 ### 갱신과 연결 해제
 
-Claude Code가 사용량을 보내면 UsageBar가 마지막 수신 시각을 갱신합니다. 리셋 시각을 지난 값은 숨기고 새 데이터를 기다립니다. 앱을 옮긴 뒤에는 상태줄 명령을 다시 복사해 경로를 갱신하세요.
+Claude Code가 사용량을 보내면 UsageBar가 마지막 수신 시각을 갱신합니다. 리셋 시각을 지난 값은 숨기고 새 데이터를 기다립니다. 앱을 옮긴 뒤에는 적용 중인 상태줄이나 래퍼에서 UsageBar의 경로를 갱신하고 **연결 확인 시작**으로 새 데이터가 들어오는지 확인하세요.
 
 메뉴바에서 숨기려면 **Claude 사용량 표시**를 끕니다. 상태줄 전송을 멈추려면 Claude Code 설정에서 UsageBar 명령을 빼거나 기존 상태줄 설정을 복원하세요. 로컬 토큰 추적은 **설정 → 추적할 도구 → Claude Code**에서 끕니다.
 
@@ -245,7 +269,7 @@ open ./dist/CodexUsageMenuBar.app
 zsh ./scripts/build-dmg.sh --local --arch universal
 ```
 
-공개용 `dist/UsageBar.dmg`를 만들려면 키체인의 Developer ID Application 인증서와 `notarytool` 프로필을 지정하세요. 프로필은 `xcrun notarytool store-credentials`로 키체인에 만들 수 있습니다. 서명, 공증, 티켓 검증과 Gatekeeper 평가를 통과한 이미지가 생성됩니다. [Apple 앱 패키징과 공증 안내](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+Apple 공증을 받는 정식 배포용 `dist/UsageBar.dmg`를 만들려면 키체인의 Developer ID Application 인증서와 `notarytool` 프로필을 지정하세요. 프로필은 `xcrun notarytool store-credentials`로 키체인에 만들 수 있습니다. 서명, 공증, 티켓 검증과 Gatekeeper 평가를 통과한 이미지가 생성됩니다. [Apple 앱 패키징과 공증 안내](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ```sh
 zsh ./scripts/build-dmg.sh --release \
@@ -254,6 +278,16 @@ zsh ./scripts/build-dmg.sh --release \
   --version 1.0.0
 ```
 
+### GitHub 프리뷰 배포
+
+프리뷰에는 `main`의 [CI](./.github/workflows/ci.yml)에서 생성한 Universal DMG를 사용합니다. Apple Silicon과 Intel 검증을 통과한 실행에서 `UsageBar-local.dmg`를 받아 `UsageBar.dmg`로 이름을 바꾸고, 해당 파일의 SHA-256을 `UsageBar.dmg.sha256`에 기록하세요. 두 파일을 같은 커밋의 프리뷰 태그에 첨부하고 GitHub의 **Pre-release**로 게시합니다. 릴리스 노트에는 Apple 미공증 여부와 해당 버전에서 확인한 연결 범위를 적으세요.
+
+### GitHub 정식 배포
+
+[macOS release 워크플로](./.github/workflows/release.yml)는 `main`에서 수동으로 실행합니다. 현재 `main` 커밋에 `vX.Y.Z` 태그를 푸시한 뒤 브랜치에서 `main`을 선택하세요. 서명과 공증을 마친 같은 DMG를 Apple Silicon(macOS 26)과 Intel(macOS 15)에서 검증합니다. 기본값은 DMG와 SHA-256을 워크플로 실행 결과에 저장합니다. `publish`를 켜면 그 파일을 릴리스 초안에 올리고, GitHub가 받은 두 파일의 SHA-256이 모두 일치할 때 [GitHub Releases](https://github.com/Harmon96/usagebar-for-codex/releases)에 게시합니다.
+
+GitHub 저장소의 `macos-release` 환경에 서명용 비밀값 `DEVELOPER_ID_P12_BASE64`와 `DEVELOPER_ID_P12_PASSWORD`, 공증용 비밀값 `NOTARY_API_KEY_BASE64`를 등록하세요. 서명 키는 Developer ID Application 인증서와 개인 키를 담은 P12입니다. 공증 키는 App Store Connect 팀 API 키의 P8 파일입니다. 두 파일을 Base64로 등록하고, 같은 환경에 변수 `NOTARY_API_KEY_ID`와 `NOTARY_API_ISSUER_ID`를 설정합니다.
+
 ## 검증
 
 ```sh
@@ -261,15 +295,31 @@ xcrun swift-format lint --configuration .swift-format --recursive Sources Tests 
 swift test
 zsh ./scripts/build-app.sh
 zsh ./scripts/build-dmg.sh --local --arch universal
+zsh Tests/Distribution/verify-dmg.sh dist/UsageBar-local.dmg
+bash Tests/Distribution/publish-release.sh
 ```
 
-GitHub Actions는 macOS에서 포맷 검사, 단위 테스트, 양쪽 Mac 아키텍처를 담은 설치 이미지 빌드를 실행합니다. 테스트는 Codex 한도와 Claude 상태줄 처리, 로컬 사용량 파싱, 고양이 수집과 백업 복원, 바탕화면 이동 범위를 확인합니다.
+GitHub Actions는 macOS에서 포맷 검사, 단위 테스트, 설치 이미지 검증을 실행합니다. 같은 이미지를 Apple Silicon(macOS 26)과 Intel(macOS 15)에서 읽기 전용으로 열어 번들 서명, macOS 최소 버전, 응용 프로그램 연결을 확인하고 각 실행 파일을 구동합니다. 배포 테스트는 한 아키텍처만 담은 이미지, 서명 요건을 충족하지 않는 이미지, 체크섬이 다른 이미지가 거부되는지도 확인합니다.
+
+로컬에서 만든 새 DMG와 공개 프리뷰 DMG로 설치 및 업데이트 흐름을 재현할 수 있습니다. 이 테스트는 로그인한 Mac에서 임시 프로필을 만들고, 모의 Codex·Claude 데이터로 첫 고양이 획득, 업데이트 전후 수집 기록과 수집 설정 보존, 백업 복구를 확인합니다.
+
+```sh
+bash Tests/Distribution/smoke-installed-app.sh dist/UsageBar-local.dmg ~/Downloads/UsageBar.dmg
+```
+
+로컬 로그 성능은 JSONL 5만 건을 읽어 집계하는 첫 실행, 그대로 다시 읽는 경우, 한 건 추가한 경우로 측정합니다. 아래 명령은 기준 브랜치와 작업트리의 실행을 비교하고, 각 단계에서 집계 시간과 메인 스레드의 최대 응답 간격을 별도로 출력합니다. 표본 수와 적립 토큰도 함께 검증합니다.
+
+```sh
+bash Tests/Performance/run-collection-benchmark.sh origin/main
+```
+
+정식 DMG가 준비되면 UsageBar를 써 본 적 없는 macOS 계정에서 내려받아 설치하세요. 메뉴바에서 앱을 열어 Codex·Claude Code 연결 결과와 새 사용량이 첫 고양이 성장에 반영되는지 확인하세요. 이전 버전을 사용하던 계정에서는 앱을 교체한 뒤 설정과 수집 기록이 유지되는지 확인하세요. [Apple 배포 검증 안내](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ## 프로젝트 구조
 
 ```text
 .
-├── .github/workflows/ci.yml           # macOS CI
+├── .github/workflows/                 # macOS CI와 정식 릴리스
 ├── Resources/                        # 앱 번들 메타데이터와 아이콘
 ├── Sources/CodexUsageMenuBar/
 │   ├── CodexUsageMenuBarApp.swift     # 앱 진입점과 한도 표시
@@ -316,10 +366,10 @@ Claude 캐시만 비우려면 Claude Code 설정에서 UsageBar 명령을 먼저
 
 **설정 → 추적할 도구**에서 실제로 쓰는 도구가 켜져 있는지 확인하세요. 해당 도구에서 새 응답을 받은 뒤 팝오버 오른쪽 위 새로고침 버튼을 누릅니다. 홈에서 첫 고양이를 만나기까지의 진행 상황을 확인할 수 있습니다.
 
-### Claude 메뉴가 계속 대기 중으로 표시됨
+### Claude 사용량이 갱신되지 않음
 
-- 구독 플랜을 확인한 뒤 Claude Code에서 응답을 받아 보세요. 각 한도는 독립적으로 들어오며, 한도가 리셋된 직후에는 새 값이 필요할 수 있습니다.
-- `statusLine.command`에 복사한 앱 경로가 들어 있는지 확인하세요. 기존 상태줄을 유지 중이라면 래퍼가 Claude Code의 표준 입력을 UsageBar로도 전달하는지 확인하세요.
+- **연결 확인 시작**을 누르고 Claude Code에서 응답을 받은 뒤 마지막 수신 시각을 확인하세요. 5시간·주간 한도는 Claude Code가 제공하는 계정에서 표시됩니다.
+- `/status`에서 현재 세션이 불러온 설정을 확인하세요. 적용 중인 `statusLine.command`에 현재 앱 경로가 들어 있는지, 기존 상태줄을 유지 중이라면 래퍼가 같은 입력을 UsageBar에도 전달하는지 확인하세요. [Claude Code 상태줄 문제 해결](https://code.claude.com/docs/en/statusline#troubleshooting)
 
 ### Codex CLI를 찾을 수 없음
 

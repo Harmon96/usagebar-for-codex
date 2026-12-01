@@ -206,6 +206,11 @@ struct UsageAnalyticsParser {
   private var previous: [String: Int] = [:]
   private var contexts: [String: (model: String, effort: String?)] = [:]
   private let dateParser = ISO8601DateFormatter()
+  private let fractionalDateParser: ISO8601DateFormatter = {
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return parser
+  }()
   private(set) var invalidRecordCount = 0
   private(set) var nextTimestamp: Date?
 
@@ -261,13 +266,7 @@ struct UsageAnalyticsParser {
       invalidRecordCount += 1
       return
     }
-    dateParser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    var date = dateParser.date(from: timestamp)
-    if date == nil {
-      dateParser.formatOptions = [.withInternetDateTime]
-      date = dateParser.date(from: timestamp)
-    }
-    guard let date else {
+    guard let date = fractionalDateParser.date(from: timestamp) ?? dateParser.date(from: timestamp) else {
       invalidRecordCount += 1
       return
     }
@@ -307,7 +306,6 @@ struct UsageAnalyticsParser {
       nextTimestamp = min(nextTimestamp ?? date, date)
       return
     }
-    if isModern { modernTurns.insert(turnKey) }
     guard let measuredInput = usage["input_tokens"] as? Int,
       let measuredOutput = usage["output_tokens"] as? Int
     else {
@@ -329,6 +327,7 @@ struct UsageAnalyticsParser {
     )
     let candidate = Candidate(record: record, turn: turnKey, identity: identity, isOwner: isOwner)
     if isModern {
+      modernTurns.insert(turnKey)
       if modern[identity]?.isOwner != true || isOwner { modern[identity] = candidate }
     } else {
       legacy[identity] = candidate

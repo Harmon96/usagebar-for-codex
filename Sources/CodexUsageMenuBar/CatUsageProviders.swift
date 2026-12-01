@@ -29,13 +29,15 @@ enum CatProvider: String, CaseIterable, Codable, Sendable, Identifiable {
   }
 }
 
-struct CatUsageSample: Sendable {
+struct CatUsageSample: Equatable, Sendable {
   let id: String
   let date: Date
   let tokens: Int64
   let estimated: Bool
   let costUSD: Double?
   let costEstimated: Bool
+
+  var ledgerCost: Double? { costUSD.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
 
   init(
     id: String, date: Date, tokens: Int64, estimated: Bool = false, costUSD: Double? = nil,

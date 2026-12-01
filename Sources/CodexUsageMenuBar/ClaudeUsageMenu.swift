@@ -7,10 +7,25 @@ let claudeUsageEnabledPreferenceKey = "claudeUsageEnabled"
 @MainActor
 final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
   @Published private(set) var snapshot: ClaudeUsageSnapshot?
+  @Published private(set) var lastReceivedAt: Date?
+  @Published private var connectionCheckStartedAt: Date?
 
   private var statusItem: NSStatusItem?
   private var refreshTimer: AnyCancellable?
   private let popover = NSPopover()
+
+  var connectionCheck: ClaudeUsageConnectionCheck {
+    ClaudeUsageConnectionCheck(startedAt: connectionCheckStartedAt, snapshot: snapshot)
+  }
+
+  func checkConnection() {
+    if connectionCheck != .awaitingCapture { connectionCheckStartedAt = .now }
+    refresh()
+  }
+
+  func resetConnectionCheck() {
+    if connectionCheckStartedAt != nil { connectionCheckStartedAt = nil }
+  }
 
   func setEnabled(_ enabled: Bool) {
     if enabled, statusItem == nil {
@@ -24,6 +39,7 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
         .autoconnect()
         .sink { [weak self] _ in self?.refresh() }
     } else if !enabled, let statusItem {
+      resetConnectionCheck()
       popover.performClose(nil)
       popover.contentViewController = nil
       refreshTimer = nil
@@ -34,9 +50,13 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
 
   func refresh() {
     guard let button = statusItem?.button else { return }
-    let latest = ClaudeUsageSnapshot.readCache()
+    let capture = ClaudeUsageSnapshot.readLastCapture()
+    let latest = capture?.active(at: .now)
     if snapshot != latest {
       snapshot = latest
+    }
+    if lastReceivedAt != capture?.receivedAt {
+      lastReceivedAt = capture?.receivedAt
     }
 
     if let window = latest?.sevenDay ?? latest?.fiveHour {
@@ -107,9 +127,11 @@ private struct ClaudeUsagePopover: View {
       }
       .controlSize(.small)
 
-      Text("복사한 명령을 Claude Code 설정의 statusLine.command에 지정하세요.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+      Link(
+        "Claude 상태줄 연결 안내",
+        destination: URL(string: "https://github.com/Harmon96/usagebar-for-codex#claude-code-사용량-추가")!
+      )
+      .font(.caption)
     }
     .padding(16)
     .frame(width: 320, alignment: .leading)
