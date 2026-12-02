@@ -6,6 +6,27 @@ extension Notification.Name {
   static let catDesktopOpenHome = Notification.Name("UsageBar.catDesktopOpenHome")
 }
 
+enum CatCollectionControl: String {
+  case setupHelp, openCatalog
+}
+
+struct CatCollectionControlBounds: PreferenceKey {
+  static var defaultValue: [CatCollectionControl: Anchor<CGRect>] { [:] }
+
+  static func reduce(
+    value: inout [CatCollectionControl: Anchor<CGRect>], nextValue: () -> [CatCollectionControl: Anchor<CGRect>]
+  ) {
+    value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+  }
+}
+
+extension View {
+  fileprivate func collectionControl(_ control: CatCollectionControl) -> some View {
+    accessibilityIdentifier("usagebar.collection.\(control.rawValue)")
+      .anchorPreference(key: CatCollectionControlBounds.self, value: .bounds) { [control: $0] }
+  }
+}
+
 private enum CatUsagePage: String, CaseIterable {
   case codex = "Codex 한도"
   case activity = "로컬 활동"
@@ -102,6 +123,7 @@ struct CatCollectionShell: View {
       .buttonStyle(.borderless)
       .accessibilityLabel("도구 연결 안내")
       .help("도구 연결 안내")
+      .collectionControl(.setupHelp)
       Label(store.state.coins.formatted(), systemImage: "circle.hexagongrid.fill")
         .font(.system(size: 12, weight: .semibold, design: .monospaced))
         .foregroundStyle(.secondary)
@@ -285,6 +307,7 @@ private struct CatHomeView: View {
             .font(.system(.subheadline, weight: .semibold))
           Spacer()
           Button("도감 열기", action: onOpenCollection).buttonStyle(.borderless)
+            .collectionControl(.openCatalog)
         }
         Text("\(Set(store.state.pets.map(\.kindID)).count.formatted()) / \(CatCatalog.all.count.formatted())종 발견")
           .font(.caption)

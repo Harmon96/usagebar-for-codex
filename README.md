@@ -290,28 +290,27 @@ GitHub 저장소의 `macos-release` 환경에 서명용 비밀값 `DEVELOPER_ID_
 
 ## 검증
 
-```sh
-xcrun swift-format lint --configuration .swift-format --recursive Sources Tests Package.swift --strict
-swift test
-zsh ./scripts/build-app.sh
-zsh ./scripts/build-dmg.sh --local --arch universal
-zsh Tests/Distribution/verify-dmg.sh dist/UsageBar-local.dmg
-bash Tests/Distribution/publish-release.sh
-```
-
-GitHub Actions는 macOS에서 포맷 검사, 단위 테스트, 설치 이미지 검증을 실행합니다. 같은 이미지를 Apple Silicon(macOS 26)과 Intel(macOS 15)에서 읽기 전용으로 열어 번들 서명, macOS 최소 버전, 응용 프로그램 연결을 확인하고 각 실행 파일을 구동합니다. 배포 테스트는 한 아키텍처만 담은 이미지, 서명 요건을 충족하지 않는 이미지, 체크섬이 다른 이미지가 거부되는지도 확인합니다.
-
-로컬에서 만든 새 DMG와 공개 프리뷰 DMG로 설치 및 업데이트 흐름을 재현할 수 있습니다. 이 테스트는 로그인한 Mac에서 임시 프로필을 만들고, 모의 Codex·Claude 데이터로 첫 고양이 획득, 업데이트 전후 수집 기록과 수집 설정 보존, 백업 복구를 확인합니다.
+macOS 15 이상에서 Swift 6.2 이상과 Python 3로 전체 테스트를 실행할 수 있습니다. 도구 연결은 모의 Codex·Claude 응답으로 확인하며, 설치 테스트에는 격리된 임시 사용자 프로필을 씁니다.
 
 ```sh
-bash Tests/Distribution/smoke-installed-app.sh dist/UsageBar-local.dmg ~/Downloads/UsageBar.dmg
+python3 scripts/test-all.py
 ```
 
-로컬 로그 성능은 JSONL 5만 건을 읽어 집계하는 첫 실행, 그대로 다시 읽는 경우, 한 건 추가한 경우로 측정합니다. 아래 명령은 기준 브랜치와 작업트리의 실행을 비교하고, 각 단계에서 집계 시간과 메인 스레드의 최대 응답 간격을 별도로 출력합니다. 표본 수와 적립 토큰도 함께 검증합니다.
+터미널에 표시되는 `index.html`을 브라우저에서 여세요. 보고서에는 단계별 통과 여부와 실행 시간, 상세 로그, Swift 테스트별 결과, 앱이 그린 고양이 동작 이미지가 담깁니다. 실행할 때마다 `.build/test-results/` 아래에 새 결과가 생깁니다.
 
-```sh
-bash Tests/Performance/run-collection-benchmark.sh origin/main
-```
+| 검사 | 확인하는 동작 |
+| --- | --- |
+| 보고서와 포맷 | 실패·건너뜀 표시, 기존 보고서 보존, Swift 코드 형식 |
+| Swift 테스트 | 도구별 사용량과 한도 계산, 메뉴 설정, 수집·복구·중복 적립, 바탕화면 고양이 조작과 렌더링 |
+| JSONL 5만 건 | 최초 집계, 그대로 다시 읽기, 한 건 추가 후 표본 수·성장·코인·일별 합계 및 소요 시간 |
+| DMG와 릴리스 | Universal 앱 빌드, 설치 이미지 구성·서명·체크섬 검증, 모의 릴리스 게시와 실패 처리 |
+| 첫 설치와 업데이트 | 첫 고양이 획득, 공개 preview.1에서 업데이트한 뒤 수집 기록·설정 유지, 백업 복구 |
+
+첫 실행과 업데이트 검사는 GitHub에서 공식 `v1.0.0-preview.1` DMG를 내려받아 고정된 SHA-256과 대조합니다. 미리 받은 파일이 있다면 `python3 scripts/test-all.py --previous-dmg /파일/경로/UsageBar.dmg`로 실행하세요. 일부 검사가 실패해도 독립된 단계는 계속 실행하고, 마지막에 실패를 종료 코드로 알립니다.
+
+GitHub에서는 **Actions → CI → 실행 기록**의 요약에서 **테스트 보고서 내려받기**를 누르세요. 압축을 풀고 `index.html`을 열면 됩니다. Apple Silicon에서 전체 검사가 통과하면 **Test the packaged app on Intel macOS 15** 작업이 같은 DMG의 SHA-256을 확인하고 네이티브 Intel에서 패키지 실행 파일을 구동합니다. [CI 실행 기록](https://github.com/Harmon96/usagebar-for-codex/actions/workflows/ci.yml)
+
+Swift 테스트만 돌릴 때는 `swift test`를, 성능을 특정 커밋과 비교할 때는 `bash Tests/Performance/run-collection-benchmark.sh <기준-커밋>`을 사용하세요.
 
 정식 DMG가 준비되면 UsageBar를 써 본 적 없는 macOS 계정에서 내려받아 설치하세요. 메뉴바에서 앱을 열어 Codex·Claude Code 연결 결과와 새 사용량이 첫 고양이 성장에 반영되는지 확인하세요. 이전 버전을 사용하던 계정에서는 앱을 교체한 뒤 설정과 수집 기록이 유지되는지 확인하세요. [Apple 배포 검증 안내](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
@@ -331,7 +330,8 @@ bash Tests/Performance/run-collection-benchmark.sh origin/main
 │   ├── CatDesktopController.swift   # 바탕화면 창과 조작
 │   ├── CatDesktopMotion.swift       # 이동과 동작 순서
 │   └── Providers/                   # 도구별 로컬 기록 파싱
-├── Tests/CodexUsageMenuBarTests/      # 파싱·계산 회귀 테스트
+├── Tests/CodexUsageMenuBarTests/      # 앱 동작·파싱·저장·렌더링 회귀 테스트
+├── scripts/test-all.py               # 전체 테스트 실행과 HTML 결과
 ├── scripts/build-app.sh               # 앱 번들 생성·서명·검증
 ├── scripts/build-dmg.sh               # 설치 이미지 생성·공증·검증
 ├── docs/screenshots/                 # 예시 화면과 바탕화면 GIF

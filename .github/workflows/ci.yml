@@ -16,7 +16,7 @@ jobs:
   build-and-test:
     name: Build and test
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.hash.outputs.sha256 }}
@@ -28,36 +28,34 @@ jobs:
       - name: Show Swift toolchain
         run: swift --version
 
-      - name: Lint Swift sources
-        run: xcrun swift-format lint --configuration .swift-format --recursive Sources Tests Package.swift --strict
+      - name: Run the full test suite
+        run: python3 scripts/test-all.py --report-dir "$RUNNER_TEMP/usagebar-tests" --build-number "$GITHUB_RUN_NUMBER"
 
-      - name: Run unit tests
-        run: swift test --configuration debug
+      - name: Upload the full test report
+        id: report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: UsageBar-test-report-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/usagebar-tests/
+            !${{ runner.temp }}/usagebar-tests/*.dmg
+          if-no-files-found: warn
+          retention-days: 7
 
-      - name: Build Universal macOS installation image
-        run: zsh ./scripts/build-dmg.sh --local --arch universal --build-number "$GITHUB_RUN_NUMBER"
-
-      - name: Test disk image and publication checks
-        run: |
-          zsh Tests/Distribution/verify-dmg.sh dist/UsageBar-local.dmg
-          bash Tests/Distribution/publish-release.sh
-
-      - name: Test first install and upgrade from the public preview
+      - name: Link the test report in the run summary
+        if: ${{ always() && steps.report.outputs.artifact-url != '' }}
         env:
-          PREVIOUS_URL: https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg
-          PREVIOUS_SHA256: bdd1c91bea1412580a0b40f6b81e766fe55d8e9d7b7c91230f9a7b5880b46203
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
         run: |
-          previous="$RUNNER_TEMP/UsageBar-preview.1.dmg"
-          curl -qfsSL --retry 3 "$PREVIOUS_URL" -o "$previous"
-          printf '%s  %s\n' "$PREVIOUS_SHA256" "$previous" | shasum -a 256 -c -
-          bash Tests/Distribution/smoke-installed-app.sh dist/UsageBar-local.dmg "$previous"
+          printf '[테스트 보고서 내려받기](%s) · 압축을 풀고 `index.html`을 여세요.\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record the image tested on Apple Silicon
         id: hash
         run: |
           host_arch="$(uname -m)"
           test "$host_arch" = arm64
-          sha256="$(shasum -a 256 dist/UsageBar-local.dmg | awk '{ print $1 }')"
+          sha256="$(shasum -a 256 "$RUNNER_TEMP/usagebar-tests/UsageBar-local.dmg" | awk '{ print $1 }')"
           printf 'Tested on %s, DMG SHA-256 %s\n' "$host_arch" "$sha256"
           printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
 
@@ -66,7 +64,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: UsageBar-local-dmg-attempt-${{ github.run_attempt }}
-          path: dist/UsageBar-local.dmg
+          path: ${{ runner.temp }}/usagebar-tests/UsageBar-local.dmg
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

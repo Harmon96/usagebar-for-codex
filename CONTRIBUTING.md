@@ -12,7 +12,7 @@ UsageBar에 관심을 가져주셔서 감사합니다. 버그 제보와 작은 �
 
 ## 로컬 개발
 
-요구 사항은 macOS 15 이상, Swift 6.2 이상, 설치 및 로그인된 Codex CLI입니다.
+개발에는 macOS 15 이상과 Swift 6.2 이상이 필요합니다. 전체 테스트는 Python 3를 사용합니다. 실제 Codex 계정의 한도를 확인할 때는 Codex CLI에서 ChatGPT 계정으로 로그인하세요.
 
 ```sh
 git clone https://github.com/Harmon96/usagebar-for-codex.git
@@ -39,15 +39,13 @@ xcrun swift-format lint --configuration .swift-format --recursive Sources Tests 
 
 ## 검증
 
-PR을 열기 전에 다음 명령이 통과해야 합니다.
+PR을 열기 전에 전체 테스트를 실행하고 터미널에 표시되는 HTML 보고서를 확인해 주세요.
 
 ```sh
-xcrun swift-format lint --configuration .swift-format --recursive Sources Tests Package.swift --strict
-swift test
-zsh ./scripts/build-app.sh
+python3 scripts/test-all.py
 ```
 
-GitHub Actions에서도 같은 형식 검사, 테스트, 앱 번들 빌드를 수행합니다.
+테스트 대상과 설치 파일을 미리 받아 두는 방법, CI 결과를 여는 방법은 [README 검증 안내](./README.md#검증)에 있습니다.
 
 ## 라이선스
 

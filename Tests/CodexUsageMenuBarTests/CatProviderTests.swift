@@ -6,49 +6,59 @@ import Testing
 
 private enum Failure: Error { case assertion(String) }
 
-struct CatProviderTests {
-  @Test func scansLocalProviderFormatsAndKeepsStableIdentities() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+// Swift Testing creates a separate suite instance and fixture directory for each test.
+final class CatProviderTests: Sendable {
+  private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  private let since = Date(timeIntervalSince1970: 1_790_000_000)
+  private let now = Date(timeIntervalSince1970: 1_805_000_000)
+  private let stamp = "2026-11-27T00:00:00Z"
+  private let sec = 1_795_737_600
+  private var ms: Int { sec * 1000 }
+
+  init() throws {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let since = Date(timeIntervalSince1970: 1_790_000_000)
-    let now = Date(timeIntervalSince1970: 1_805_000_000)
-    let stamp = "2026-11-27T00:00:00Z"
-    let sec = 1_795_737_600
-    let ms = sec * 1000
+  }
 
-    func check(_ provider: CatProvider, _ filename: String, tokens: Int64, estimated: Bool = false, cost: Double? = nil)
-      async throws
-    {
-      let url = root.appendingPathComponent(filename)
-      let data = await CatUsageProviders.scan(provider, roots: [url, url], since: since, now: now)
-      guard data.samples.count == 1, let item = data.samples.first, tokens == item.tokens,
-        item.estimated == estimated, item.costUSD == cost
-      else {
-        throw Failure.assertion(
-          "\(provider.title) expected \(tokens), got \(data.samples.map(\.tokens)) (\(data.status ?? "-"))")
-      }
-      let warm = await CatUsageProviders.scan(provider, roots: [url], since: since, now: now)
-      guard warm.samples.first?.id == item.id, warm.samples.first?.tokens == item.tokens else {
-        throw Failure.assertion("warm mismatch: \(provider.title)")
-      }
+  deinit {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  private func check(
+    _ provider: CatProvider, _ filename: String, tokens: Int64, estimated: Bool = false, cost: Double? = nil
+  )
+    async throws
+  {
+    let url = root.appendingPathComponent(filename)
+    let data = await CatUsageProviders.scan(provider, roots: [url, url], since: since, now: now)
+    guard data.samples.count == 1, let item = data.samples.first, tokens == item.tokens,
+      item.estimated == estimated, item.costUSD == cost
+    else {
+      throw Failure.assertion(
+        "\(provider.title) expected \(tokens), got \(data.samples.map(\.tokens)) (\(data.status ?? "-"))")
     }
-
-    func file(_ filename: String, _ value: String) throws {
-      try value.write(to: root.appendingPathComponent(filename), atomically: false, encoding: .utf8)
+    let warm = await CatUsageProviders.scan(provider, roots: [url], since: since, now: now)
+    guard warm.samples.first?.id == item.id, warm.samples.first?.tokens == item.tokens else {
+      throw Failure.assertion("warm mismatch: \(provider.title)")
     }
+  }
 
-    func database(_ filename: String, _ sql: String) throws {
-      let url = root.appendingPathComponent(filename)
-      var db: OpaquePointer?
-      guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw Failure.assertion("open") }
-      defer { sqlite3_close(db) }
-      guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-        throw Failure.assertion("sqlite: \(String(cString: sqlite3_errmsg(db)))")
-      }
+  private func file(_ filename: String, _ value: String) throws {
+    try value.write(to: root.appendingPathComponent(filename), atomically: false, encoding: .utf8)
+  }
+
+  private func database(_ filename: String, _ sql: String) throws {
+    let url = root.appendingPathComponent(filename)
+    var db: OpaquePointer?
+    guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw Failure.assertion("open") }
+    defer { sqlite3_close(db) }
+    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+      throw Failure.assertion("sqlite: \(String(cString: sqlite3_errmsg(db)))")
     }
+  }
 
-    func json(_ raw: String) -> String { "'" + raw.replacingOccurrences(of: "'", with: "''") + "'" }
+  private func json(_ raw: String) -> String { "'" + raw.replacingOccurrences(of: "'", with: "''") + "'" }
+
+  @Test func claudeUpdatesCachedUsage() async throws {
     try file(
       "claude.jsonl",
       """
@@ -62,7 +72,9 @@ struct CatProviderTests {
       {"type":"assistant","timestamp":"\(stamp)","requestId":"r","message":{"id":"m","usage":{"input_tokens":100,"output_tokens":30}}}
       """)
     try await check(.claude, "claude.jsonl", tokens: 130)
+  }
 
+  @Test func geminiCombinesMessageUpdatesInCustomRoots() async throws {
     try file(
       "session-test.jsonl",
       """
@@ -75,7 +87,19 @@ struct CatProviderTests {
     guard defaultGemini.samples.isEmpty, customGemini.samples.map(\.tokens) == [118] else {
       throw Failure.assertion("Gemini custom directory")
     }
+  }
 
+  @Test func claudeResumesAtTheNextRecordAfterAnOversizedLine() async throws {
+    let prefix =
+      #"{"type":"assistant","timestamp":"\#(stamp)","message":{"id":"ignored","usage":{"input_tokens":900}},"padding":""#
+    let valid = #"{"type":"assistant","timestamp":"\#(stamp)","message":{"id":"last","usage":{"output_tokens":7}}}"#
+    let log = prefix + String(repeating: "x", count: 8 * 1024 * 1024) + "\"}\n{broken\n" + valid
+    try file("stream.jsonl", log)
+
+    try await check(.claude, "stream.jsonl", tokens: 7)
+  }
+
+  @Test func grokReadsCostAndExcludesSubagents() async throws {
     try file(
       "updates.jsonl",
       """
@@ -92,7 +116,9 @@ struct CatProviderTests {
     let grokExcluded = await CatUsageProviders.scan(
       .grok, roots: [root.appendingPathComponent("updates.jsonl")], since: since, now: now)
     guard grokExcluded.samples.isEmpty else { throw Failure.assertion("Grok sidecar cache invalidation") }
+  }
 
+  @Test func piAndOmpReadCachedTokensAndCost() async throws {
     try file(
       "pi.jsonl",
       """
@@ -100,20 +126,27 @@ struct CatProviderTests {
       """)
     try await check(.pi, "pi.jsonl", tokens: 37, cost: 0.25)
     try await check(.omp, "pi.jsonl", tokens: 37, cost: 0.25)
+  }
+
+  @Test func omoIncludesToolResults() async throws {
     try file(
       "omo.jsonl",
       """
       {"id":"q","type":"message","timestamp":"\(stamp)","message":{"role":"toolResult","usage":{"input":10,"output":25,"cacheWrite1h":5}}}
       """)
     try await check(.omo, "omo.jsonl", tokens: 40)
+  }
 
+  @Test func kimiReadsTurnUsage() async throws {
     try file(
       "wire.jsonl",
       """
       {"type":"usage.record","time":\(ms),"usageScope":"turn","usage":{"inputOther":100,"output":12,"inputCacheRead":80,"inputCacheCreation":2}}
       """)
     try await check(.kimi, "wire.jsonl", tokens: 194)
+  }
 
+  @Test func openCodeReadsDatabaseAndCustomExports() async throws {
     let open =
       #"{"id":"one","modelID":"a","providerID":"b","time":{"created":1795737600000},"tokens":{"input":6,"output":14,"cache":{"read":8,"write":2}},"cost":0.75}"#
     try database(
@@ -131,7 +164,9 @@ struct CatProviderTests {
     guard pickedOpenCode.samples.map(\.tokens) == [30] else {
       throw Failure.assertion("OpenCode custom directory")
     }
+  }
 
+  @Test func hermesTracksSessionsAcrossActivation() async throws {
     try database(
       "hermes.db",
       """
@@ -154,7 +189,9 @@ struct CatProviderTests {
     let nextHermes = await CatUsageProviders.scan(.hermes, roots: [hermes], since: activation, now: now)
     #expect(nextHermes.samples.map(\.id) == ["empty", "h"])
     #expect(nextHermes.samples.map(\.tokens) == [25, 71])
+  }
 
+  @Test func asideFiltersOldSessions() async throws {
     let tiny = #"{"input":10,"output":20,"cacheWrite":4,"cacheRead":6,"cost":{"total":0.5}}"#
     try database(
       "aside.db",
@@ -164,7 +201,9 @@ struct CatProviderTests {
                                         (2, 'old-session', \(json(tiny)), 1700000000, \(sec), \(sec));
       """)
     try await check(.aside, "aside.db", tokens: 40, cost: 0.5)
+  }
 
+  @Test func copilotDeduplicatesCopiedDatabases() async throws {
     try database(
       "copilot.db",
       """
@@ -177,7 +216,9 @@ struct CatProviderTests {
     let copilotCopies = await CatUsageProviders.scan(
       .copilot, roots: [root.appendingPathComponent("copilot.db"), secondCopilot], since: since, now: now)
     guard copilotCopies.samples.count == 1 else { throw Failure.assertion("Copilot copied database") }
+  }
 
+  @Test func cursorReadsLocalTokenCounts() async throws {
     let bubble = #"{"createdAt":"2026-11-27T00:00:00Z","tokenCount":{"inputTokens":10,"outputTokens":50}}"#
     try database(
       "state.vscdb",
@@ -186,7 +227,36 @@ struct CatProviderTests {
       INSERT INTO cursorDiskKV VALUES ('bubbleId:one', \(json(bubble)));
       """)
     try await check(.cursor, "state.vscdb", tokens: 60)
+  }
 
+  @Test func copilotSeesCommittedUsageStillInTheWriteAheadLog() async throws {
+    let name = "copilot.db"
+    let url = root.appendingPathComponent(name)
+    var writer: OpaquePointer?
+    guard sqlite3_open(url.path, &writer) == SQLITE_OK else { throw Failure.assertion("open") }
+    defer { sqlite3_close(writer) }
+    func execute(_ sql: String) throws {
+      guard sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else {
+        throw Failure.assertion(String(cString: sqlite3_errmsg(writer)))
+      }
+    }
+    try execute(
+      """
+      PRAGMA journal_mode=WAL;
+      PRAGMA wal_autocheckpoint=0;
+      CREATE TABLE assistant_usage_events (id INTEGER, session_id TEXT, input_tokens INTEGER, output_tokens INTEGER, created_at TEXT);
+      INSERT INTO assistant_usage_events VALUES (1, 'fixture', 10, 3, '2026-11-27 00:00:00');
+      PRAGMA wal_checkpoint(TRUNCATE);
+      """)
+    try await check(.copilot, name, tokens: 13)
+    let mainFile = try Data(contentsOf: url)
+    try execute("UPDATE assistant_usage_events SET output_tokens = 7 WHERE id = 1")
+    let afterWrite = try Data(contentsOf: url)
+    #expect(afterWrite == mainFile)
+    try await check(.copilot, name, tokens: 17)
+  }
+
+  @Test func devinDeduplicatesMessageNodes() async throws {
     let message =
       #"{"message_id":"one","metadata":{"metrics":{"input_tokens":4,"output_tokens":8,"cache_creation_tokens":3,"cache_read_tokens":5}}}"#
     try database(
@@ -196,7 +266,9 @@ struct CatProviderTests {
       INSERT INTO message_nodes VALUES (1, \(json(message)), 's', \(sec)), (2, \(json(message)), 's', \(sec));
       """)
     try await check(.devin, "devin.db", tokens: 20)
+  }
 
+  @Test func kiroEstimatesTokensFromLogAndDatabase() async throws {
     try file(
       "kiro.jsonl",
       """
@@ -214,7 +286,9 @@ struct CatProviderTests {
       INSERT INTO conversations VALUES (\(json(kiro)));
       """)
     try await check(.kiro, "kiro.db", tokens: 3, estimated: true)
+  }
 
+  @Test func antigravitySupportsBothSchemasAndReportsIncompleteTables() async throws {
     func varint(_ value: UInt64) -> [UInt8] {
       var current = value
       var digits: [UInt8] = []
@@ -258,6 +332,5 @@ struct CatProviderTests {
     guard partialScan.samples.isEmpty, partialScan.status?.contains("1개") == true else {
       throw Failure.assertion("Antigravity partial table read")
     }
-
   }
 }
