@@ -58,7 +58,7 @@ case "$architecture" in
   *) fail "--arch must be native, arm64, x86_64, or universal." ;;
 esac
 
-hdiutil verify -quiet "$image"
+hdiutil verify "$image" >/dev/null
 developer_id='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 if [[ "$mode" == --release ]]; then
   codesign --verify --strict -R "= $developer_id" "$image" || fail "The disk image lacks a valid Developer ID Application signature."
@@ -81,7 +81,7 @@ detach_image() {
 }
 trap cleanup EXIT
 mkdir "$mount_point"
-hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" -quiet "$image"
+hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" "$image" >/dev/null
 mounted=true
 
 app="$mount_point/UsageBar.app"

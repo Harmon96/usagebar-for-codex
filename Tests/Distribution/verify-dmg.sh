@@ -49,7 +49,7 @@ expect_failure 'Release images must be Universal' zsh "$build" --release --arch 
 expect_failure 'requires --sign-identity and --notary-profile' zsh "$build" --release
 
 mkdir "$mount_point" "$temporary_directory/contents"
-hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" -quiet "$image"
+hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" "$image" >/dev/null
 mounted=true
 app="$temporary_directory/contents/UsageBar.app"
 ditto "$mount_point/UsageBar.app" "$app"

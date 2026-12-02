@@ -16,6 +16,10 @@ struct CatInteractionWindowTests {
     }
   }
 
+  private final class Layout {
+    var frames: [CatCollectionControl: CGRect] = [:]
+  }
+
   private func verifyHomeControls() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -23,51 +27,97 @@ struct CatInteractionWindowTests {
     store.startOnFirstLaunch()
     try #require(store.enabled && store.state.phase == .box)
     var setupOpens = 0
+    let layout = Layout()
     let view = CatCollectionShell(
-      store: store, usage: AnyView(EmptyView()), onToggleDesktop: {}, onOpenSetup: { setupOpens += 1 })
+      store: store, usage: AnyView(EmptyView()), onToggleDesktop: {}, onOpenSetup: { setupOpens += 1 }
+    )
+    .overlayPreferenceValue(CatCollectionControlBounds.self) { anchors in
+      GeometryReader { proxy in
+        Color.clear.onChange(of: anchors.mapValues { proxy[$0] }, initial: true) { _, frames in
+          layout.frames = frames
+        }
+      }
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
     _ = NSApplication.shared
     let host = NSHostingView(rootView: view)
+    let rightEdge = NSScreen.screens.map(\.frame.maxX).max() ?? 0
     let panel = NSPanel(
-      contentRect: NSRect(origin: .zero, size: host.fittingSize),
+      contentRect: NSRect(origin: CGPoint(x: rightEdge + 100, y: 0), size: host.fittingSize),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.alphaValue = 0
     panel.contentView = host
     panel.orderBack(nil)
     defer {
       panel.orderOut(nil)
       panel.contentView = nil
     }
-    host.layoutSubtreeIfNeeded()
 
-    let controls = descendants(of: host)
-    let scroll = try #require(controls.compactMap { $0 as? NSScrollView }.first)
-    let buttons = controls.compactMap { $0 as? NSButton }
-    let header = buttons.filter { !$0.isDescendant(of: scroll) }
-    let top = try #require(header.max { frame($0).maxY < frame($1).maxY })
-    // The header lays out help before refresh; find their actual row regardless of backing scale.
-    let help = try #require(
-      header.filter { frame($0).minY <= frame(top).midY && frame($0).maxY >= frame(top).midY }
-        .min { frame($0).minX < frame($1).minX })
-    try click(help, in: panel)
-    try #require(setupOpens == 1)
-
-    // On a fresh home screen the catalog card is last, below the tracking help.
-    let catalog = try #require(buttons.filter { $0.isDescendant(of: scroll) }.min { frame($0).midY < frame($1).midY })
-    try click(catalog, in: panel)
-    host.layoutSubtreeIfNeeded()
-    let fields = descendants(of: host).compactMap { $0 as? NSTextField }
-    try #require(fields.contains { $0.isEditable && $0.placeholderString == "품종 또는 이름 검색" })
+    try press(.setupHelp, layout: layout, in: host, panel: panel) { setupOpens == 1 }
+    try #require(setupOpens == 1, "도구 연결 안내 opened \(setupOpens) times")
+    func hasCatalogSearch() -> Bool {
+      descendants(of: host).compactMap { $0 as? NSTextField }
+        .contains { $0.isEditable && $0.placeholderString == "품종 또는 이름 검색" }
+    }
+    try press(.openCatalog, layout: layout, in: host, panel: panel, didPress: hasCatalogSearch)
+    try #require(hasCatalogSearch())
   }
 
   private func descendants(of view: NSView) -> [NSView] {
     view.subviews.flatMap { [$0] + descendants(of: $0) }
   }
 
-  private func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+  private func until(_ condition: () -> Bool, host: NSView) -> Bool {
+    let deadline = Date().addingTimeInterval(2)
+    repeat {
+      host.layoutSubtreeIfNeeded()
+      if condition() { return true }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    } while Date() < deadline
+    return condition()
+  }
 
-  private func click(_ button: NSButton, in panel: NSPanel) throws {
-    let bounds = frame(button)
-    let location = NSPoint(x: bounds.midX, y: bounds.midY)
+  private func press(
+    _ control: CatCollectionControl, layout: Layout, in host: NSView, panel: NSPanel, didPress: () -> Bool
+  ) throws {
+    try #require(until({ layout.frames[control]?.isEmpty == false }, host: host), "No layout for \(control)")
+    func windowBounds() throws -> CGRect {
+      var frame = try #require(layout.frames[control])
+      if !host.isFlipped { frame.origin.y = host.bounds.height - frame.maxY }
+      return host.convert(frame, to: nil)
+    }
+    if control == .openCatalog,
+      let scroll = descendants(of: host).compactMap({ $0 as? NSScrollView }).first, let document = scroll.documentView
+    {
+      document.scrollToVisible(document.convert(try windowBounds(), from: nil))
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      host.layoutSubtreeIfNeeded()
+    }
+    let bounds = try windowBounds()
+    let point = NSPoint(x: bounds.midX, y: bounds.midY)
+    let target = descendants(of: host).compactMap { $0 as? NSButton }.first {
+      !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: nil).contains(point)
+    }
+    if let target {
+      // This is the AppKit control backing the measured SwiftUI button, even when the panel is not key.
+      target.performClick(nil)
+      if until(didPress, host: host) { return }
+    }
+    try click(at: point, in: panel)
+    if until(didPress, host: host) { return }
+    let hit = host.superview.flatMap { host.hitTest($0.convert(point, from: nil)) }
+    let summary =
+      "\(control) window bounds \(bounds), native button \(String(describing: target)), hit \(String(describing: hit)), panel \(panel.frame)"
+    if let directory = ProcessInfo.processInfo.environment["USAGEBAR_TEST_ARTIFACTS"] {
+      let artifacts = URL(fileURLWithPath: directory, isDirectory: true)
+      try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: true)
+      try summary.write(
+        to: artifacts.appending(path: "collection-window-failure.txt"), atomically: true, encoding: .utf8)
+    }
+    try #require(didPress(), "\(summary)")
+  }
+
+  private func click(at location: NSPoint, in panel: NSPanel) throws {
     func event(_ type: NSEvent.EventType) throws -> NSEvent {
       try #require(
         NSEvent.mouseEvent(
@@ -80,6 +130,5 @@ struct CatInteractionWindowTests {
     NSApplication.shared.postEvent(up, atStart: true)
     panel.sendEvent(try event(.leftMouseDown))
     panel.sendEvent(up)
-    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
   }
 }

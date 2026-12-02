@@ -66,7 +66,7 @@ real_profile="$(/usr/bin/env -i PATH=/usr/bin:/bin "$fixture_dir/profile-probe")
 
 install_dmg() {
   local dmg=$1 destination=$2
-  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" -quiet "$dmg"
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" "$dmg" >/dev/null
   mounted=true
   [[ "$(readlink "$mount_point/Applications")" == /Applications ]]
   ditto "$mount_point/UsageBar.app" "$destination"
