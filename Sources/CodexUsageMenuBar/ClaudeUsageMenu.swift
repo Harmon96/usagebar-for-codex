@@ -72,11 +72,14 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     if let lastFetchAttempt, now.timeIntervalSince(lastFetchAttempt) < Self.fetchInterval { return }
     lastFetchAttempt = now
     fetchTask = Task {
+      guard !Task.isCancelled else { return }
       do {
         let fetched = try await ClaudeOAuthUsage.fetch()
+        guard !Task.isCancelled else { return }
         try ClaudeUsageSnapshot.store(fetched)
         fetchError = nil
       } catch {
+        guard !Task.isCancelled else { return }
         fetchError = ClaudeOAuthUsage.message(for: error)
       }
       fetchTask = nil

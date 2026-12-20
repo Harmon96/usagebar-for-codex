@@ -8,9 +8,9 @@
 
 **macOS 15 이상 · Apple Silicon과 Intel 지원**
 
-[**Mac용 공개 프리뷰 다운로드**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.2/UsageBar.dmg) · [모든 릴리스](https://github.com/Harmon96/usagebar-for-codex/releases)
+[**Mac용 공개 프리뷰 다운로드**](https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.3/WorkshopCat.dmg) · [모든 릴리스](https://github.com/Harmon96/usagebar-for-codex/releases)
 
-현재 공개된 `v1.0.0-preview.2`는 **UsageBar**라는 이름의 Apple 미공증 프리뷰입니다. 아래에서 소개하는 105종 도감과 밥·물 주기는 새 이름의 배포 후보에 들어 있습니다. 휴대폰으로 보고 있다면 설치할 Mac에서 다운로드 링크를 여세요.
+`v1.0.0-preview.3`는 **작업실 고양이** 이름으로 배포하는 Apple 미공증 프리뷰입니다. 휴대폰으로 보고 있다면 설치할 Mac에서 다운로드 링크를 여세요.
 
 <details>
 <summary>새 설치 화면 미리보기</summary>
@@ -21,7 +21,7 @@
 
 ## 처음 시작하기
 
-1. 위 다운로드 링크에서 `UsageBar.dmg`를 받으세요.
+1. 위 다운로드 링크에서 `WorkshopCat.dmg`를 받으세요.
 2. DMG를 열고 앱 아이콘을 옆의 **Applications(응용 프로그램)** 폴더로 드래그하세요.
 3. Finder의 **응용 프로그램**에서 앱을 열고, 화면 위 메뉴바의 앱 아이콘을 누르세요.
 4. 홈의 **Codex·Claude Code 연결 안내**에서 평소 쓰는 도구를 연결하세요. [직접 연결하기](#ai-도구-연결) · [에이전트에 설치 맡기기](#에이전트에-설치-맡기기)
@@ -36,10 +36,10 @@
 <details>
 <summary>받은 파일 확인하기</summary>
 
-[프리뷰 릴리스](https://github.com/Harmon96/usagebar-for-codex/releases/tag/v1.0.0-preview.2)에서 `UsageBar.dmg.sha256`을 DMG와 같은 폴더에 받으세요. 터미널에서 그 폴더로 이동한 뒤 아래 명령을 실행하면 일치할 때 `UsageBar.dmg: OK`가 표시됩니다.
+[프리뷰 릴리스](https://github.com/Harmon96/usagebar-for-codex/releases/tag/v1.0.0-preview.3)에서 `WorkshopCat.dmg.sha256`을 DMG와 같은 폴더에 받으세요. 터미널에서 그 폴더로 이동한 뒤 아래 명령을 실행하면 일치할 때 `WorkshopCat.dmg: OK`가 표시됩니다.
 
 ```sh
-shasum -a 256 -c UsageBar.dmg.sha256
+shasum -a 256 -c WorkshopCat.dmg.sha256
 ```
 
 </details>
@@ -50,7 +50,7 @@ shasum -a 256 -c UsageBar.dmg.sha256
 
 1. 기존 앱에서 **로그인 시 자동 실행**을 사용했다면 먼저 끄고 앱을 종료하세요.
 2. **응용 프로그램**에 있는 기존 `UsageBar.app`을 다른 폴더로 옮긴 뒤, 새 `작업실 고양이.app`을 **응용 프로그램**에 복사해 여세요. 새 앱을 처음 열면 기존 고양이와 성장 기록을 새 저장 위치로 가져옵니다. 메뉴바 설정도 이어서 사용할 수 있습니다.
-3. Claude Code를 연결해 뒀다면 새 앱의 **도구 연결 안내 → 상태줄 설정 복사**에서 명령을 받아 적용하세요. 별도 래퍼를 쓴다면 래퍼 안의 앱 경로를 갱신하세요. Claude Code에서 응답을 받아 **수신 확인됨**이 나타나는지 확인하세요. [Claude Code 연결 순서](#claude-code-사용량-추가)
+3. Claude Code 상태줄로 계속 사용량을 받으려면 새 앱의 **도구 연결 안내 → 상태줄 설정 복사**에서 명령을 받아 적용하세요. 별도 래퍼를 쓴다면 래퍼 안의 앱 경로를 갱신하세요. [Claude Code 연결 순서](#claude-code-사용량-추가)
 4. 로그인 시 자동 실행을 사용하던 경우 새 앱에서 다시 켜고, macOS **시스템 설정 → 일반 → 로그인 항목 및 확장 프로그램**에서 등록 상태를 확인하세요.
 
 <p>
@@ -69,7 +69,7 @@ shasum -a 256 -c UsageBar.dmg.sha256
 공식 저장소는 https://github.com/Harmon96/usagebar-for-codex 입니다.
 
 1. macOS 15 이상인지 확인해 주세요. Releases에서 설치할 버전의 DMG와 같은 이름의 .sha256 파일을 받아 주세요.
-   새 이름의 공개판이 준비되기 전에는 v1.0.0-preview.2의 UsageBar.dmg와 UsageBar.dmg.sha256을 써 주세요.
+   v1.0.0-preview.3의 WorkshopCat.dmg와 WorkshopCat.dmg.sha256을 써 주세요.
    받은 두 파일이 있는 폴더에서 shasum -a 256 -c <체크섬 파일명>으로 일치 여부를 확인해 주세요.
 2. 기존 앱을 새 이름의 앱으로 업데이트한다면 README의 '기존 앱에서 업데이트' 순서를 따라 주세요.
    새로 설치한다면 DMG 안의 앱을 응용 프로그램에 복사해 열어 주세요.
@@ -77,9 +77,8 @@ shasum -a 256 -c UsageBar.dmg.sha256
 3. 제가 쓸 도구를 확인해 주세요. Codex는 codex login status로 ChatGPT 계정 로그인 여부를 확인하고,
    앱의 ‘도구 연결 안내’에서 ‘새로고침’을 누른 뒤 잔여율이 보이는지 확인해 주세요.
    앱이 CLI를 찾지 못하면 command -v codex로 확인한 경로를 ‘CLI 경로 직접 지정’에서 적용해 주세요.
-4. Claude Code를 쓴다면 ‘Claude 사용량 켜기’를 누르고, 실제 세션의 /status에서 설정 출처를 확인해 주세요.
-   ‘상태줄 설정 복사’의 명령을 적용할 때 기존 상태줄과 옵션은 유지해 주세요. 조직 정책이 관리하는 설정이면 알려 주세요.
-   ‘연결 확인 시작’을 누른 뒤 Claude Code에서 응답을 한 번 받고 ‘수신 확인됨’이 뜨는지 확인해 주세요.
+4. Claude Code를 쓴다면 ‘Claude 사용량 켜기’를 누르고 ‘연결 확인 시작’으로 잔여율을 확인해 주세요.
+   자동 조회가 실패하면 표시된 사유를 알려 주세요. 상태줄로 연결할 때는 기존 상태줄과 옵션을 유지해 주세요.
 5. 로그인과 인증 정보 입력은 제가 직접 하겠습니다. 마지막에 설치한 버전과 연결 결과를 알려 주세요.
 ```
 
@@ -90,12 +89,12 @@ shasum -a 256 -c UsageBar.dmg.sha256
 설치를 마친 뒤 연결만 맡기려면 앱의 **연결 요청 복사**를 누르고 같은 Mac에서 실행 중인 코딩 에이전트에 붙여넣으세요. 요청문에는 실행 중인 앱의 경로가 포함됩니다.
 
 - **Codex**는 ChatGPT 계정으로 로그인한 뒤 **새로고침**을 눌러 잔여율을 확인하세요. API 키로 로그인한 상태라면 터미널에서 `codex login`으로 ChatGPT 계정을 연결하세요. 앱이 CLI를 찾지 못하면 연결 안내에서 실행 파일 경로를 지정하세요. [Codex 설치 안내](https://github.com/openai/codex#quickstart) · [경로 지정 방법](#codex-cli를-찾을-수-없음)
-- **Claude Code**는 **Claude 사용량 켜기 → 상태줄 설정 복사**를 누르고 Claude Code 설정에 추가하세요. **연결 확인 시작**을 누른 뒤 Claude Code에서 응답을 한 번 받으세요. [Claude Code 연결 순서](#claude-code-사용량-추가)
+- **Claude Code**에 로그인한 뒤 **Claude 사용량 켜기 → 연결 확인 시작**을 누르세요. 자동 조회가 실패하면 상태줄 연결도 사용할 수 있습니다. [Claude Code 연결 순서](#claude-code-사용량-추가)
 - **다른 도구**를 쓴다면 **설정 → 추적할 도구**에서 고르세요. 도구를 켠 뒤 새로 쌓인 로컬 토큰부터 고양이 성장에 반영됩니다.
 
 <img src="./docs/screenshots/getting-started.png" width="400" alt="연결 요청을 복사하고 Codex와 Claude Code의 상태를 확인하는 도구 연결 안내 창">
 
-배포 후보에 테스트용 사용량을 연결한 화면입니다.
+테스트용 사용량을 연결한 화면입니다.
 
 첫 고양이는 **보통** 속도에서 새로 기록된 토큰이 50만 개에 도달하면 만날 수 있습니다. 평소처럼 사용하다가 **홈**에서 상자 아래 진행률을 확인하세요. [고양이 수집](#고양이-수집)
 
@@ -121,7 +120,7 @@ Mac을 켤 때 작업실 고양이를 함께 열려면 **사용량 → Codex 한
 
 ### Claude Code
 
-- **Claude 사용량 표시**를 켜면 메뉴바에 별도 항목 추가
+- **Claude 사용량 표시**를 켜면 같은 메뉴바 항목에서 Codex와 Claude 잔여율을 함께 표시
 - 메뉴바에는 주간 잔여율을 표시하고, 주간 값이 없으면 5시간 잔여율 표시
 - 상세 메뉴에서 두 기간의 잔여율·리셋 시각과 마지막 수신 시각 표시
 
@@ -169,12 +168,13 @@ Hermes Agent는 세션별 누적 사용량을 저장합니다. 추적을 켜기 
 
 ## Claude Code 사용량 추가
 
-Claude Code에 로그인되어 있으면 앱이 5시간·주간 한도를 자동으로 조회합니다. Claude Code 상태줄로 값을 받는 방법도 대안으로 남아 있습니다. [Claude Code 상태줄 문서](https://code.claude.com/docs/en/statusline)
+Claude Code에 로그인한 뒤 **도구 연결 안내 → Claude 사용량 켜기**를 누르면 앱이 5시간·주간 한도를 자동으로 조회합니다. **연결 확인 시작**을 누르면 바로 다시 조회합니다. macOS가 키체인 접근을 물으면 여기서 허용 여부를 선택할 수 있습니다.
 
-1. 작업실 고양이에서 **도구 연결 안내**를 열고 **Claude 사용량 켜기**를 누릅니다.
-2. **상태줄 설정 복사**를 누릅니다. 복사한 JSON에는 실행 중인 앱의 실제 경로가 들어 있습니다.
-3. 실제로 쓰는 Claude Code 세션에서 `/status`를 열고 **Setting sources**를 확인하세요. 쓸 설정에서 `statusLine`을 추가합니다. 새 파일에는 전체 JSON을 붙여 넣고 나머지 설정이 있는 파일에는 바깥 중괄호 안에 `statusLine` 항목만 추가하세요. 이미 상태줄을 쓰면 아래 래퍼 방식을 사용합니다.
-4. **연결 확인 시작**을 누른 뒤 Claude Code에서 응답을 한 번 받으세요. 작업실 고양이에 **수신 확인됨**과 새 수신 시각이 표시되면 연결된 상태입니다. **지금 수신 확인**을 누르면 즉시 캐시를 읽고, 평소에는 15초마다 확인합니다.
+상태줄로 연결하려면 아래 순서를 따르세요. [Claude Code 상태줄 문서](https://code.claude.com/docs/en/statusline)
+
+1. **도구 연결 안내 → 상태줄 설정 복사**를 누릅니다. 복사한 JSON에는 실행 중인 앱의 실제 경로가 들어 있습니다.
+2. 실제로 쓰는 Claude Code 세션에서 `/status`를 열고 **Setting sources**를 확인하세요. 쓸 설정에서 `statusLine`을 추가합니다. 새 파일에는 전체 JSON을 붙여 넣고 나머지 설정이 있는 파일에는 바깥 중괄호 안에 `statusLine` 항목만 추가하세요. 이미 상태줄을 쓰면 아래 래퍼 방식을 사용합니다.
+3. Claude Code에서 응답을 한 번 받은 뒤 메뉴의 수신 시각을 확인하세요. **수신 확인됨**은 자동 조회 또는 상태줄에서 새 값이 들어왔다는 뜻입니다.
 
 사용자 설정은 기본적으로 `~/.claude/settings.json`입니다. Claude Code 실행 환경에 `CLAUDE_CONFIG_DIR`을 지정했다면 해당 폴더의 `settings.json`을 확인하세요. `/status`는 설정 출처를 보여줍니다. 같은 항목이 여러 곳에 있다면 관리 설정, `--settings`, 프로젝트 로컬 설정, 프로젝트 공유 설정, 사용자 설정 순으로 적용됩니다. 프로젝트 공유 상태줄을 개인 세션에서 유지하려면 기존 상태줄 설정을 프로젝트 로컬 설정에 복사한 뒤 래퍼를 지정하세요. 조직 정책이 상태줄을 지정하거나 차단하면 관리자에게 적용 가능 여부를 확인하세요. [Claude 설정 우선순위](https://code.claude.com/docs/en/settings#settings-precedence) · [환경 변수](https://code.claude.com/docs/en/env-vars)
 
@@ -217,7 +217,7 @@ Claude Code가 사용량을 보내면 앱에 마지막 수신 시각이 표시�
 ## 개인정보 및 로컬 데이터
 
 - 앱 자체 telemetry, analytics, 광고 SDK 또는 원격 로그 전송은 없습니다.
-- Codex CLI는 기존 로그인 상태로 사용량을 조회합니다. Claude 사용량은 두 방법 중 최신 값을 씁니다. Claude Code 상태줄 입력을 받거나, Claude Code 로그인 토큰으로 `api.anthropic.com`의 사용량 엔드포인트를 5분마다 직접 조회합니다. 이 엔드포인트는 공식 문서가 없어 변경되면 조회가 실패하며, 그때는 마지막 값을 유지하고 사유를 표시합니다.
+- Codex CLI는 기존 로그인 상태로 사용량을 조회합니다. Claude 사용량 표시를 켜면 Claude Code 로그인 토큰으로 `api.anthropic.com`의 사용량 엔드포인트를 5분마다 조회합니다. 응답 형식이 바뀌거나 요청에 실패하면 리셋 시각이 지나지 않은 마지막 값과 실패 사유를 표시합니다. 상태줄에서 받은 값도 같은 로컬 캐시에 저장합니다.
 - Claude 연동은 두 기간의 사용률·리셋 시각과 마지막 수신 시각만 로컬 Application Support에 저장합니다.
 - Claude 사용량 조회를 위해 Keychain의 `Claude Code-credentials` 항목에서 Claude Code 로그인 토큰을 읽습니다. 토큰은 요청 중 메모리에서만 쓰고 파일이나 로그에 저장하지 않습니다. macOS가 접근을 허용해 달라고 물을 수 있습니다.
 - Codex 인증 파일, 브라우저 쿠키 또는 API 키를 직접 조회하거나 자체 저장하지 않습니다.
@@ -242,7 +242,7 @@ Claude 캐시만 비우려면 Claude Code 설정에서 앱 명령을 먼저 뺀 
 
 ### Claude 사용량이 갱신되지 않음
 
-- **연결 확인 시작**을 누르고 Claude Code에서 응답을 받은 뒤 마지막 수신 시각을 확인하세요. 5시간·주간 한도는 Claude Code가 제공하는 계정에서 표시됩니다.
+- **연결 확인 시작**을 누르고 마지막 수신 시각이나 조회 실패 사유를 확인하세요. 상태줄로 연결했다면 Claude Code에서 응답을 한 번 받으세요.
 - `/status`에서 현재 세션이 불러온 설정을 확인하세요. 적용 중인 `statusLine.command`에 현재 앱 경로가 들어 있는지, 기존 상태줄을 유지 중이라면 래퍼가 같은 입력을 앱에도 전달하는지 확인하세요. [Claude Code 상태줄 문제 해결](https://code.claude.com/docs/en/statusline#troubleshooting)
 
 ### Codex CLI를 찾을 수 없음

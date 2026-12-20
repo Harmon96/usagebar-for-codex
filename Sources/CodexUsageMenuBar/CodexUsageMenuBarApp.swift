@@ -1097,8 +1097,10 @@ private struct UsagePopoverView: View {
             }
             ProgressView(value: Double(window.remainingPercentage), total: 100)
             if let reset = window.resetsAt {
-              Text("리셋 \(Date(timeIntervalSince1970: TimeInterval(reset)).formatted(date: .abbreviated, time: .shortened))")
-                .font(.caption).foregroundStyle(.secondary)
+              Text(
+                "리셋 \(Date(timeIntervalSince1970: TimeInterval(reset)).formatted(date: .abbreviated, time: .shortened))"
+              )
+              .font(.caption).foregroundStyle(.secondary)
             }
           }
         }
