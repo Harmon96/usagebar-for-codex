@@ -67,6 +67,40 @@ struct CodexCLITests {
     }
   }
 
+  @Test func finderFindsNodeThroughACommonBinLinkToAnNvmLauncher() throws {
+    try withTemporaryHome { home in
+      let bin = home.appending(path: ".nvm/versions/node/v22.10.0/bin")
+      let common = home.appending(path: ".local/bin")
+      let launcher = common.appending(path: "codex")
+      try makeExecutable(in: bin, named: "node", content: "#!/bin/sh\nprintf 'linked node'\n")
+      try makeExecutable(
+        in: bin.deletingLastPathComponent().appending(path: "lib"), named: "codex.js",
+        content: "#!/usr/bin/env node\n")
+      try FileManager.default.createSymbolicLink(
+        atPath: bin.appending(path: "codex").path, withDestinationPath: "../lib/codex.js")
+      try FileManager.default.createDirectory(at: common, withIntermediateDirectories: true)
+      try FileManager.default.createSymbolicLink(
+        atPath: launcher.path, withDestinationPath: "../../.nvm/versions/node/v22.10.0/bin/codex")
+
+      let cli = try #require(
+        CodexCLI.resolve(
+          preferredPath: nil, home: home, environment: ["PATH": "/usr/bin:/bin"],
+          systemBinaryDirectories: []))
+      #expect(cli.executable == launcher)
+      #expect(cli.environment["PATH"]?.split(separator: ":").first == bin.path[...])
+
+      let process = Process()
+      let output = Pipe()
+      process.executableURL = cli.executable
+      process.environment = cli.environment
+      process.standardOutput = output
+      try process.run()
+      process.waitUntilExit()
+      #expect(process.terminationStatus == 0)
+      #expect(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "linked node")
+    }
+  }
+
   @Test func acceptsAnExplicitExecutableWithSpacesAndRejectsDirectories() throws {
     try withTemporaryHome { home in
       let common = home.appending(path: ".local/bin")

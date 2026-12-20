@@ -9,6 +9,7 @@ signing_identity=""
 notary_profile=""
 notary_keychain=""
 version=""
+app_name='작업실 고양이'
 typeset -a app_options
 app_options=()
 
@@ -50,11 +51,11 @@ case "$mode" in
     xcrun --find notarytool >/dev/null
     xcrun --find stapler >/dev/null
     app_options+=(--sign-identity "$signing_identity")
-    filename="UsageBar.dmg"
+    filename="WorkshopCat.dmg"
     ;;
   --local)
     [[ -z "$signing_identity" && -z "$notary_profile" && -z "$notary_keychain" ]] || fail "Signing and notarization options require --release."
-    filename="UsageBar-local.dmg"
+    filename="WorkshopCat-local.dmg"
     ;;
   *) fail "Choose --local for an ad hoc build or --release for a notarized build." ;;
 esac
@@ -64,18 +65,37 @@ output="$output_directory/$filename"
 [[ ! -L "$output" && (! -e "$output" || -f "$output") ]] || fail "Refusing to replace $output."
 mkdir -p "$output_directory"
 temporary_directory="$(mktemp -d "$output_directory/.usagebar-dmg.XXXXXX")"
+# Finder embeds both the backing image and mount paths in its background alias.
+# Keep them out of the source checkout so the image carries no home directory path.
+image_directory=""
+mounted=false
 cleanup() {
+  if "$mounted" && ! hdiutil detach -quiet "$mount_point"; then
+    print -u2 -- "Could not detach $mount_point. Leaving the temporary disk image in place."
+    return
+  fi
+  if [[ -n "$image_directory" ]]; then rm -rf "$image_directory"; fi
   rm -rf "$temporary_directory"
 }
 trap cleanup EXIT
 
+image_directory="$(mktemp -d /private/tmp/workshop-cat-dmg.XXXXXX)"
+mount_point="$image_directory/mount"
+writable_image="$image_directory/writable.dmg"
 contents="$temporary_directory/contents"
 candidate="$temporary_directory/$filename"
-mkdir "$contents"
-zsh "$script_directory/build-app.sh" --arch "$architecture" --output "$contents/UsageBar.app" "${app_options[@]}"
+mkdir -p "$contents/.background" "$mount_point"
+zsh "$script_directory/build-app.sh" --arch "$architecture" --output "$contents/$app_name.app" "${app_options[@]}"
 ln -s /Applications "$contents/Applications"
+cp "$project_directory/Resources/Installer/installer.tiff" "$contents/.background/installer.tiff"
 printf 'Creating %s\n' "$filename"
-hdiutil create -quiet -format UDZO -fs HFS+ -volname UsageBar -srcfolder "$contents" "$candidate"
+hdiutil create -quiet -format UDRW -fs HFS+ -volname "$app_name" -srcfolder "$contents" "$writable_image"
+hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$mount_point" "$writable_image"
+mounted=true
+/usr/bin/python3 "$script_directory/finder-layout.py" "$mount_point" "$app_name.app"
+hdiutil detach -quiet "$mount_point"
+mounted=false
+hdiutil convert -quiet "$writable_image" -format UDZO -o "$candidate"
 
 if [[ "$mode" == --release ]]; then
   codesign --sign "$signing_identity" --timestamp --identifier app.usagebar.menubar.disk-image "$candidate"
@@ -99,6 +119,20 @@ verify_options=("$mode" --arch "$architecture")
 if [[ -n "$version" ]]; then verify_options+=(--version "$version"); fi
 zsh "$script_directory/verify-dmg.sh" "${verify_options[@]}" "$candidate"
 
-[[ ! -L "$output" && (! -e "$output" || -f "$output") ]] || fail "Refusing to replace $output."
-mv -f "$candidate" "$output"
-printf 'Built %s\n' "$output"
+(
+  cd "$temporary_directory"
+  shasum -a 256 "$filename" > "$filename.sha256"
+  # Serialize the two renames even when another build finishes at the same time.
+  /usr/bin/lockf 9
+  for destination in "$output" "$output.sha256"; do
+    [[ ! -L "$destination" && (! -e "$destination" || -f "$destination") ]] || fail "Refusing to replace $destination."
+  done
+  # A cancelled build must never leave the previous digest beside a different image.
+  if [[ -f "$output.sha256" ]]; then mv "$output.sha256" previous.sha256; fi
+  if ! mv -f "$filename" "$output"; then
+    if [[ -f previous.sha256 ]]; then mv previous.sha256 "$output.sha256"; fi
+    fail "Could not publish $output."
+  fi
+  mv -f "$filename.sha256" "$output.sha256"
+) 9<"$output_directory"
+printf 'Built %s and %s.sha256\n' "$output" "$output"

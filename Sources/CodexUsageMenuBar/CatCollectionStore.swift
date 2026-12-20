@@ -11,52 +11,13 @@ enum CatDisplay: String, CaseIterable, Codable, Identifiable {
   var id: Self { self }
 }
 
-enum CatItem: String, CaseIterable, Codable, Identifiable {
-  case treat, toy, charm, normalBox, uncommonBox, rareBox
-
-  var id: Self { self }
-
-  var title: String {
-    switch self {
-    case .treat: "간식"
-    case .toy: "장난감"
-    case .charm: "반짝 부적"
-    case .normalBox: "일반 상자"
-    case .uncommonBox: "고급 상자"
-    case .rareBox: "희귀 상자"
-    }
-  }
-
-  func price(percent: Int) -> Int64 {
-    let base: Int
-    switch self {
-    case .treat: base = 2
-    case .toy: base = 5
-    case .charm: base = 20
-    case .normalBox: base = 5
-    case .uncommonBox: base = 12
-    case .rareBox: base = 25
-    }
-    return Int64(max(1, (base * percent + 99) / 100))
-  }
-
-  var boxGrade: CatRarity? {
-    switch self {
-    case .normalBox: .common
-    case .uncommonBox: .uncommon
-    case .rareBox: .rare
-    default: nil
-    }
-  }
-}
-
 struct CatPet: Identifiable, Codable, Sendable {
   let id: UUID
   let kindID: String
   let coat: Int
   let shiny: Bool
   var name: String
-  var personality: String
+  let personality: String
   let discoveredAt: Date
   var settledAt: Date?
   var reachedAdult: Bool?
@@ -85,30 +46,23 @@ struct CatUsageDay: Identifiable, Codable, Sendable {
 private let personalities = ["호기심 많음", "장난꾸러기", "느긋함", "수줍음", "새침함", "사교적"]
 
 struct CatCollectionState: Codable {
-  var version = 1
+  var version = 2
   var enabled = false
   var phase = CatPhase.box
   var progress: Int64 = 0
   var activeID: UUID?
   var pinnedID: UUID?
   var pets: [CatPet] = []
-  var coins: Int64 = 0
-  var coinRemainder: Int64 = 0
-  var inventory: [String: Int] = [:]
-  var shinyCharm = false
   var providers: Set<CatProvider> = [.codex]
   var roots: [String: [String]] = [:]
   var providerStart: [String: Date] = [:]
   var statuses: [String: String] = [:]
   var daily: [CatUsageDay] = []
   var difficulty = 100
-  var prices = 100
   var display = CatDisplay.catAndPercentage
-  var nextBox = CatRarity.common
   var startedAt: Date?
   var lastScan: Date?
 
-  var target: Int64 { target(for: phase) }
   var active: CatPet? { pets.first { $0.id == activeID } }
 
   mutating func enable(at date: Date, includeClaude: Bool) {
@@ -122,7 +76,7 @@ struct CatCollectionState: Codable {
     }
   }
 
-  func target(for phase: CatPhase) -> Int64 {
+  var target: Int64 {
     let base: Int64
     switch phase {
     case .box: base = 500_000
@@ -133,7 +87,7 @@ struct CatCollectionState: Codable {
   }
 
   mutating func grow<R: RandomNumberGenerator>(
-    _ tokens: Int64, at now: Date, carryAfterSettlement: Bool = true, using random: inout R
+    _ tokens: Int64, at now: Date, using random: inout R
   ) {
     var unspent = tokens
     while unspent > 0 {
@@ -156,45 +110,39 @@ struct CatCollectionState: Codable {
         }
         activeID = nil
         phase = .box
-        if !carryAfterSettlement { return }
       }
     }
   }
 
   private mutating func meet<R: RandomNumberGenerator>(at now: Date, using random: inout R) {
-    let eligible = zip(CatRarity.allCases, [55, 36, 8, 1]).filter { rarity, _ in
-      rarity.rawValue >= nextBox.rawValue && CatCatalog.all.contains { $0.rarity == rarity }
-    }
-    let weightSum = eligible.reduce(0) { $0 + $1.1 }
+    let pools = CatCatalog.encounterPools
+    let weightSum = pools.reduce(0) { $0 + $1.weight }
     guard weightSum > 0 else { return }
     var roll = Int.random(in: 0..<weightSum, using: &random)
-    var grade = nextBox
-    for (rarity, weight) in eligible {
-      grade = rarity
-      if roll < weight { break }
-      roll -= weight
+    var kinds: [CatKind] = []
+    for pool in pools {
+      if roll < pool.weight {
+        kinds = pool.kinds
+        break
+      }
+      roll -= pool.weight
     }
-    let kinds = CatCatalog.all.filter { $0.rarity == grade }
     let seen = Set(pets.map(\.kindID))
     let unseen = kinds.filter { !seen.contains($0.id) }
     guard let kind = (unseen.isEmpty ? kinds : unseen).randomElement(using: &random) else { return }
     let pet = CatPet(
       id: UUID(), kindID: kind.id, coat: Int.random(in: kind.coats.indices, using: &random),
-      shiny: Int.random(in: 0..<100, using: &random) < (shinyCharm ? 3 : 1),
+      shiny: Int.random(in: 0..<100, using: &random) == 0,
       name: kind.name, personality: personalities.randomElement(using: &random) ?? personalities[0],
       discoveredAt: now, settledAt: nil
     )
     pets.append(pet)
     activeID = pet.id
     phase = .kitten
-    nextBox = .common
   }
 
   func validate() throws {
-    guard version == 1, [50, 100, 200].contains(difficulty), [50, 100, 200].contains(prices),
-      coins >= 0, (0..<1_000_000).contains(coinRemainder),
-      (0..<target).contains(progress),
-      inventory.values.allSatisfy({ (0...1_000_000).contains($0) }),
+    guard (1...2).contains(version), [50, 100, 200].contains(difficulty), (0..<target).contains(progress),
       Set(pets.map(\.id)).count == pets.count, Set(daily.map(\.id)).count == daily.count,
       !enabled || (startedAt != nil && providers.allSatisfy({ providerStart[$0.rawValue] != nil })),
       pinnedID == nil || pets.contains(where: { $0.id == pinnedID }),
@@ -202,11 +150,6 @@ struct CatCollectionState: Codable {
       (phase == .box && activeID == nil) || (phase != .box && active != nil),
       pets.allSatisfy({ pet in CatCatalog.kind(pet.kindID)?.coats.indices.contains(pet.coat) == true })
     else { throw CatSaveError.invalidSave }
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case version, enabled, phase, progress, activeID, pinnedID, pets, coins, coinRemainder, inventory, shinyCharm
-    case providers, roots, providerStart, statuses, daily, difficulty, prices, display, nextBox, startedAt, lastScan
   }
 }
 
@@ -306,6 +249,7 @@ final class CatCollectionStore: ObservableObject {
   @Published private(set) var error: String?
 
   private let directory: URL
+  private let legacyDirectory: URL?
   private let loadUsage: UsageLoader
   private var database: CatDatabase?
   private var scanTask: Task<Void, Never>?
@@ -313,7 +257,6 @@ final class CatCollectionStore: ObservableObject {
   private var scanApplication = 0
   private var fileRevision = 0
   private var lastAttempt: Date?
-  private var pendingLimits: [(CatProvider, Int, Int64)] = []
   private var appliedScan: (dataVersion: Int64, observations: CatPreparedScan.Observations)?
 
   var enabled: Bool { state.enabled }
@@ -330,30 +273,36 @@ final class CatCollectionStore: ObservableObject {
     return cat.isAdult || (cat.id == state.activeID && state.phase == .adult)
   }
 
+  convenience init() {
+    let legacy = URL.applicationSupportDirectory.appending(
+      path: "app.usagebar.menubar/cats", directoryHint: .isDirectory)
+    self.init(directory: legacy.appending(path: "v2", directoryHint: .isDirectory), legacyDirectory: legacy)
+  }
+
   init(
-    directory: URL = .applicationSupportDirectory.appending(
-      path: "app.usagebar.menubar/cats", directoryHint: .isDirectory),
+    directory: URL, legacyDirectory: URL? = nil,
     loadUsage: @escaping UsageLoader = CatCollectionStore.loadUsage
   ) {
     self.directory = directory
+    self.legacyDirectory = legacyDirectory
     self.loadUsage = loadUsage
     let active = directory.appending(path: "collection.sqlite")
     do {
+      try migrateLegacyCollectionIfNeeded()
       guard FileManager.default.fileExists(atPath: active.path) else {
         _ = try recoverNewestBackup()
         return
       }
       let stored = try? CatDatabase(url: active, create: false, readOnly: true)
-      let create: Bool
       if let existing = try? stored?.load() {
-        state = existing
-        create = false
+        let disk = try CatDatabase(url: active, create: false)
+        state = try disk.upgradeLegacyStateIfNeeded(existing)
+        database = disk
       } else {
         if try recoverNewestBackup() { return }
         guard let stored, try stored.isEmptyBootstrap() else { throw CatSaveError.invalidSave }
-        create = true
+        database = try CatDatabase(url: active, create: true)
       }
-      database = try CatDatabase(url: active, create: create)
     } catch {
       self.error = error.localizedDescription
     }
@@ -444,85 +393,6 @@ final class CatCollectionStore: ObservableObject {
     }
   }
 
-  func setPrices(_ value: Int) {
-    guard [50, 100, 200].contains(value) else { return }
-    update { $0.prices = value }
-  }
-
-  func buy(_ item: CatItem, count: Int) {
-    guard (1...99).contains(count) else { return }
-    update { draft in
-      let owned = draft.inventory[item.rawValue, default: 0]
-      if item == .charm && (count != 1 || owned > 0 || draft.shinyCharm) { return }
-      let cost = item.price(percent: draft.prices) * Int64(count)
-      guard draft.coins >= cost, owned + count <= 1_000_000 else { return }
-      draft.coins -= cost
-      draft.inventory[item.rawValue] = owned + count
-    }
-  }
-
-  func use(_ item: CatItem, count: Int) {
-    guard count > 0, item == .treat || count == 1 else { return }
-    update { draft in
-      let owned = draft.inventory[item.rawValue, default: 0]
-      guard owned >= count else { return }
-      var spent = count
-      if let grade = item.boxGrade {
-        if draft.phase == .adult, let index = draft.pets.firstIndex(where: { $0.id == draft.activeID }) {
-          draft.pets[index].reachedAdult = true
-        }
-        draft.phase = .box
-        draft.progress = 0
-        draft.activeID = nil
-        draft.nextBox = grade
-      } else {
-        switch item {
-        case .treat:
-          guard draft.phase != .box else { return }
-          let remaining = draft.target - draft.progress + (draft.phase == .kitten ? draft.target(for: .adult) : 0)
-          spent = min(count, Int((remaining + 499_999) / 500_000))
-          var random = SystemRandomNumberGenerator()
-          draft.grow(Int64(spent) * 500_000, at: .now, carryAfterSettlement: false, using: &random)
-        case .charm:
-          guard !draft.shinyCharm else { return }
-          draft.shinyCharm = true
-        case .toy:
-          guard let index = draft.pets.firstIndex(where: { $0.id == draft.activeID }),
-            let trait = personalities.filter({ $0 != draft.pets[index].personality }).randomElement()
-          else { return }
-          draft.pets[index].personality = trait
-        default: return
-        }
-      }
-      draft.inventory[item.rawValue] = owned - spent
-    }
-  }
-
-  func observeLimit(_ provider: CatProvider, minutes: Int, used: Double, resetsAt: Date, receivedAt: Date) {
-    guard enabled, state.providers.contains(provider),
-      let started = state.providerStart[provider.rawValue], receivedAt >= started,
-      resetsAt > .now, used >= 100, minutes == 300 || minutes == 10080,
-      let resetTimestamp = Int64(exactly: resetsAt.timeIntervalSince1970.rounded(.towardZero))
-    else { return }
-    pendingLimits.append((provider, minutes, resetTimestamp))
-    applyLimits()
-  }
-
-  private func applyLimits() {
-    guard !pendingLimits.isEmpty else { return }
-    let limits = pendingLimits
-    if updateLedger({ draft, disk in
-      for (provider, minutes, resetTimestamp) in limits {
-        let id = "limit:\(provider.rawValue):\(minutes):\(resetTimestamp)"
-        if try disk.credit(id: id, total: 1) == 1 {
-          draft.inventory[CatItem.treat.rawValue, default: 0] += minutes == 300 ? 1 : 3
-        }
-      }
-    }) {
-      pendingLimits.removeAll()
-    }
-  }
-
   func refresh(force: Bool = false) {
     guard !scanning else { return }
     do {
@@ -560,7 +430,6 @@ final class CatCollectionStore: ObservableObject {
       guard !Task.isCancelled, self.generation == revision else { return }
       self.scanning = false
       self.scanTask = nil
-      self.applyLimits()
     }
   }
 
@@ -580,7 +449,6 @@ final class CatCollectionStore: ObservableObject {
     scanTask?.cancel()
     scanTask = nil
     lastAttempt = nil
-    pendingLimits.removeAll()
     appliedScan = nil
   }
 
@@ -733,9 +601,6 @@ final class CatCollectionStore: ObservableObject {
     draft.daily = daily.values.sorted {
       $0.date == $1.date ? $0.provider.rawValue < $1.provider.rawValue : $0.date < $1.date
     }
-    let spend = draft.coinRemainder + growth
-    draft.coins += spend / 1_000_000
-    draft.coinRemainder = spend % 1_000_000
     var random = SystemRandomNumberGenerator()
     draft.grow(growth, at: now, using: &random)
     if batches != nil { draft.lastScan = now }
@@ -743,15 +608,10 @@ final class CatCollectionStore: ObservableObject {
 
   @discardableResult
   private func update(_ change: (inout CatCollectionState) throws -> Void) -> Bool {
-    updateLedger { draft, _ in try change(&draft) }
-  }
-
-  @discardableResult
-  private func updateLedger(_ change: (inout CatCollectionState, CatDatabase) throws -> Void) -> Bool {
     do {
       for _ in 0..<2 {
         let disk = try prepareDatabase()
-        if try commit(on: disk, { draft in try change(&draft, disk) }) { return true }
+        if try commit(on: disk, change) { return true }
       }
       throw CatSaveError.storage
     } catch {
@@ -794,25 +654,25 @@ final class CatCollectionStore: ObservableObject {
       fileRevision += 1
       lastAttempt = nil
       appliedScan = nil
-      state = current
+      state = try reopened.upgradeLegacyStateIfNeeded(current)
       error = nil
       return reopened
     }
+    try migrateLegacyCollectionIfNeeded()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let create: Bool
     if FileManager.default.fileExists(atPath: location.path) {
       let stored = try CatDatabase(url: location, create: false, readOnly: true)
-      if (try? stored.load()) != nil {
-        create = false
-      } else {
-        guard try stored.isEmptyBootstrap() else { throw CatSaveError.invalidSave }
-        create = true
+      if let existing = try? stored.load() {
+        let disk = try CatDatabase(url: location, create: false)
+        state = try disk.upgradeLegacyStateIfNeeded(existing)
+        database = disk
+        return disk
       }
+      guard try stored.isEmptyBootstrap() else { throw CatSaveError.invalidSave }
     } else {
-      guard try backupFiles().isEmpty else { throw CatSaveError.invalidSave }
-      create = true
+      guard try Self.backupFiles(in: backupDirectory).isEmpty else { throw CatSaveError.invalidSave }
     }
-    let disk = try CatDatabase(url: location, create: create)
+    let disk = try CatDatabase(url: location, create: true)
     database = disk
     return disk
   }
@@ -824,7 +684,7 @@ final class CatCollectionStore: ObservableObject {
     let destination = backupDirectory.appending(path: "daily-\(stamp).sqlite")
     guard !FileManager.default.fileExists(atPath: destination.path) else { return }
     saveBackup(to: destination)
-    let backups = (try? backupFiles().filter { $0.lastPathComponent.hasPrefix("daily-") }) ?? []
+    let backups = (try? Self.backupFiles(in: backupDirectory).filter { $0.lastPathComponent.hasPrefix("daily-") }) ?? []
     for old in backups.dropFirst(7) { try? FileManager.default.removeItem(at: old) }
   }
 
@@ -867,11 +727,7 @@ final class CatCollectionStore: ObservableObject {
     try files.createDirectory(at: directory, withIntermediateDirectories: true)
     let staged = directory.appending(path: ".restore-\(UUID().uuidString).sqlite")
     defer { try? files.removeItem(at: staged) }
-    let incoming = try CatDatabase(url: url, create: false, readOnly: true)
-    try incoming.export(to: staged)
-    let restored = try CatDatabase(url: staged, create: false, readOnly: true).load()
-    // Give older saves the current ledger while the active file is still untouched.
-    _ = try CatDatabase(url: staged, create: false)
+    let restored = try Self.stageCollection(from: url, to: staged)
     if let database, files.fileExists(atPath: destination.path) {
       let active =
         try database.fileWasReplaced() ? CatDatabase(url: destination, create: false, readOnly: true) : database
@@ -918,11 +774,57 @@ final class CatCollectionStore: ObservableObject {
     try? files.removeItem(at: rollback)
   }
 
-  private func backupFiles() throws -> [URL] {
+  private static func stageCollection(from source: URL, to staged: URL) throws -> CatCollectionState {
+    try CatDatabase(url: source, create: false, readOnly: true).export(to: staged)
+    let snapshot = try CatDatabase(url: staged, create: false, readOnly: true).load()
+    let disk = try CatDatabase(url: staged, create: false)
+    return try disk.upgradeLegacyStateIfNeeded(snapshot)
+  }
+
+  private func migrateLegacyCollectionIfNeeded() throws {
+    let files = FileManager.default
+    guard let legacyDirectory, !files.fileExists(atPath: directory.path),
+      let source = try Self.legacySave(in: legacyDirectory)
+    else { return }
+
+    // Publish the entire directory at once. Its presence marks the migration complete,
+    // so a missing v2 database can only be recovered from its own backups.
+    let parent = directory.deletingLastPathComponent()
+    let staging = parent.appending(path: ".migration-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try files.createDirectory(at: staging, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: staging) }
+    _ = try Self.stageCollection(from: source, to: staging.appending(path: "collection.sqlite"))
+    do {
+      try files.moveItem(at: staging, to: directory)
+    } catch {
+      // Another instance may have published its complete snapshot first.
+      let winner = directory.appending(path: "collection.sqlite")
+      guard (try? CatDatabase(url: winner, create: false, readOnly: true).load()) != nil else { throw error }
+    }
+  }
+
+  private static func legacySave(in directory: URL) throws -> URL? {
+    let active = directory.appending(path: "collection.sqlite")
+    let hasActive = FileManager.default.fileExists(atPath: active.path)
+    let disk = hasActive ? try? CatDatabase(url: active, create: false, readOnly: true) : nil
+    if (try? disk?.load()) != nil { return active }
+
+    let backups = try backupFiles(in: directory.appending(path: "Backups", directoryHint: .isDirectory))
+    for file in backups where (try? CatDatabase(url: file, create: false, readOnly: true).load()) != nil {
+      return file
+    }
+    guard backups.isEmpty else { throw CatSaveError.invalidSave }
+    if hasActive {
+      guard let disk, try disk.isEmptyBootstrap() else { throw CatSaveError.invalidSave }
+    }
+    return nil
+  }
+
+  private static func backupFiles(in directory: URL) throws -> [URL] {
     let files: [URL]
     do {
       files = try FileManager.default.contentsOfDirectory(
-        at: backupDirectory, includingPropertiesForKeys: [.contentModificationDateKey])
+        at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       return []
     }
@@ -936,7 +838,7 @@ final class CatCollectionStore: ObservableObject {
   }
 
   private func recoverNewestBackup() throws -> Bool {
-    let backups = try backupFiles()
+    let backups = try Self.backupFiles(in: backupDirectory)
     guard !backups.isEmpty else { return false }
     for file in backups {
       do {

@@ -7,6 +7,30 @@ import Testing
 struct UsageAnalyticsTests {
   private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+  @Test("The activity graph follows the configured Codex data folder")
+  func activityGraphUsesConfiguredHome() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let defaultCodex = directory.appending(path: ".codex")
+    let configuredCodex = directory.appending(path: "custom codex")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let timestamp = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-2))
+    for (root, inputTokens) in [(defaultCodex, 100), (configuredCodex, 200)] {
+      let sessions = root.appending(path: "sessions")
+      try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+      let row = try JSONSerialization.data(withJSONObject: [
+        "type": "token_usage_record",
+        "timestamp": timestamp,
+        "payload": ["response_id": "profile-record", "usage": usage(inputTokens, 20)],
+      ])
+      try row.write(to: sessions.appending(path: "rollout-graph-fixture.jsonl"))
+    }
+
+    let custom = try await UsageAnalyticsLoader.load(home: directory, environment: ["CODEX_HOME": configuredCodex.path])
+    let fallback = try await UsageAnalyticsLoader.load(home: directory, environment: ["CODEX_HOME": ""])
+    #expect(custom.records.map(\.inputTokens) == [200])
+    #expect(fallback.records.map(\.inputTokens) == [100])
+  }
+
   @Test("Response identifiers deduplicate copied parent and child records")
   func modernDeduplication() throws {
     var parser = UsageAnalyticsParser(cutoff: now.addingTimeInterval(-3600), now: now)

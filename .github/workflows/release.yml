@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Published from b7be5b24 in Actions run 46621522598.
+  PREVIOUS_URL: https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.2/UsageBar.dmg
+  PREVIOUS_SHA256: ff4d0ea629b98e693c90b7ab01c05a8d49ed9982a2cd42d8c9bf006d081aa31b
+
 concurrency:
   group: macos-release-${{ inputs.tag }}
   cancel-in-progress: false
@@ -99,22 +104,30 @@ jobs:
           zsh ./scripts/build-dmg.sh --release --version "${RELEASE_TAG#v}" --build-number "$GITHUB_RUN_NUMBER" \
             --sign-identity "$identity" --notary-profile usagebar --notary-keychain "$keychain"
 
+      - name: Test first install and preview upgrade with the notarized DMG
+        shell: bash
+        run: |
+          previous="$RUNNER_TEMP/UsageBar-preview.2.dmg"
+          curl -qfsSL --retry 3 "$PREVIOUS_URL" -o "$previous"
+          printf '%s  %s\n' "$PREVIOUS_SHA256" "$previous" | shasum -a 256 -c -
+          bash Tests/Distribution/smoke-installed-app.sh dist/WorkshopCat.dmg "$previous"
+
       - name: Record the verified candidate checksum
         id: hash
         working-directory: dist
         shell: bash
         run: |
-          shasum -a 256 UsageBar.dmg > UsageBar.dmg.sha256
-          printf 'sha256=%s\n' "$(awk '{ print $1 }' UsageBar.dmg.sha256)" >> "$GITHUB_OUTPUT"
+          shasum -a 256 -c WorkshopCat.dmg.sha256
+          printf 'sha256=%s\n' "$(awk '{ print $1 }' WorkshopCat.dmg.sha256)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the signed candidate
         id: upload
         uses: actions/upload-artifact@v7
         with:
-          name: signed-UsageBar-${{ inputs.tag }}-attempt-${{ github.run_attempt }}
+          name: signed-WorkshopCat-${{ inputs.tag }}-attempt-${{ github.run_attempt }}
           path: |
-            dist/UsageBar.dmg
-            dist/UsageBar.dmg.sha256
+            dist/WorkshopCat.dmg
+            dist/WorkshopCat.dmg.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -140,8 +153,17 @@ jobs:
           EXPECTED_SHA256: ${{ needs.candidate.outputs.sha256 }}
         run: |
           : "${EXPECTED_SHA256:?Missing verified candidate checksum}"
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
           zsh ./scripts/verify-dmg.sh --release --version "${RELEASE_TAG#v}" \
-            --sha256 "$EXPECTED_SHA256" candidate/UsageBar.dmg
+            --sha256 "$EXPECTED_SHA256" candidate/WorkshopCat.dmg
+
+      - name: Test first install and preview upgrade on Intel
+        run: |
+          previous="$RUNNER_TEMP/UsageBar-preview.2.dmg"
+          curl -qfsSL --retry 3 "$PREVIOUS_URL" -o "$previous"
+          printf '%s  %s\n' "$PREVIOUS_SHA256" "$previous" | shasum -a 256 -c -
+          bash Tests/Distribution/smoke-installed-app.sh candidate/WorkshopCat.dmg "$previous"
 
   publish:
     name: Publish the verified candidate

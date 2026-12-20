@@ -5,6 +5,7 @@ struct UsageBarSetupView: View {
   let codexStatus: String
   let codexExecutablePath: String
   let isCodexRefreshing: Bool
+  let isCodexConnected: Bool
   let claudeStatus: String
   let claudeEnabled: Bool
   let claudeCheck: ClaudeUsageConnectionCheck
@@ -30,7 +31,7 @@ struct UsageBarSetupView: View {
         VStack(alignment: .leading, spacing: 14) {
           codexSetup
           claudeSetup
-          Text("다른 도구의 로컬 토큰 기록은 고양이 수집의 설정에서 추적할 도구를 골라 연결할 수 있습니다.")
+          Text("다른 도구는 설정 → 추적할 도구에서 켤 수 있습니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -90,9 +91,11 @@ struct UsageBarSetupView: View {
       VStack(alignment: .leading, spacing: 9) {
         status(codexStatus)
 
-        Text("터미널에서 ChatGPT 계정으로 로그인한 뒤 새로고침을 누르세요.")
-          .fixedSize(horizontal: false, vertical: true)
-        code("codex login")
+        if !isCodexConnected {
+          Text("Codex를 이미 쓰고 있다면 새로고침을 누르세요. 로그인이 필요하면 터미널에서 ChatGPT 계정으로 로그인하세요.")
+            .fixedSize(horizontal: false, vertical: true)
+          code("codex login")
+        }
 
         HStack {
           Link("Codex CLI 설치 안내", destination: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!)
@@ -155,7 +158,7 @@ struct UsageBarSetupView: View {
             Text("Claude Code에서 응답을 한 번 받아 주세요. 상태줄에 5시간 또는 주간 한도를 제공하는 계정이 필요합니다.")
               .fixedSize(horizontal: false, vertical: true)
           } else if claudeCheck == .notStarted {
-            Text("상태줄을 설정한 뒤 연결 확인을 시작하세요.")
+            Text("복사한 상태줄 설정을 Claude Code에 적용한 뒤 연결 확인을 시작하세요. 기존 상태줄이 있다면 아래 ‘상태줄 직접 설정’을 확인하세요.")
               .fixedSize(horizontal: false, vertical: true)
           }
           HStack {
@@ -176,7 +179,8 @@ struct UsageBarSetupView: View {
         } else {
           Button("Claude 사용량 켜기", action: onEnableClaude)
             .accessibilityIdentifier("usagebar.setup.enableClaude")
-          Text("메뉴바에 Claude 항목이 추가되고, 고양이 수집에서도 Claude Code의 로컬 사용량을 추적합니다.")
+          Link("Claude Code 설치 안내", destination: URL(string: "https://code.claude.com/docs/en/quickstart")!)
+          Text("메뉴바에 Claude 항목이 추가되고, Claude Code 사용량이 고양이 성장에 반영됩니다.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -209,6 +213,8 @@ struct UsageBarSetupView: View {
         Text("이미 상태줄을 쓰고 있다면 적용 중인 설정에서 기존 명령을 유지하세요. 조직 정책에서 상태줄을 지정하거나 제한하면 관리자에게 문의하세요.")
           .fixedSize(horizontal: false, vertical: true)
         Text("새 파일에는 복사한 JSON을 붙여넣고, 다른 설정이 있는 파일에는 `statusLine` 항목만 추가하세요.")
+          .fixedSize(horizontal: false, vertical: true)
+        Text("앱 이름이나 설치 위치가 바뀌었다면 현재 상태줄 명령이나 래퍼의 앱 경로를 복사한 경로로 갱신하세요.")
           .fixedSize(horizontal: false, vertical: true)
         Link(
           "기존 Claude 상태줄 유지 방법",

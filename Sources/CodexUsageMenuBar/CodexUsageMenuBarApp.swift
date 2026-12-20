@@ -7,6 +7,8 @@ import SwiftUI
 private let menuOpenRefreshThreshold: TimeInterval = 60
 private let weeklyWindowDurationMinutes = 7 * 24 * 60
 private let usageDashboardURL = URL(string: "https://chatgpt.com/codex/settings/usage")!
+private let feedbackEmailURL = URL(string: "mailto:jaehyeok1584@gmail.com")!
+  .appending(queryItems: [URLQueryItem(name: "subject", value: "\(AppIdentity.displayName) 피드백")])
 private let persistedUsageSnapshotKey = "persistedUsageSnapshot"
 private let refreshPolicyPreferenceKey = "refreshPolicy"
 private let menuBarDisplayModePreferenceKey = "menuBarDisplayMode"
@@ -170,7 +172,7 @@ struct CodexUsageSnapshot: Sendable {
   let availableResetCredits: Int
   let nearestResetCreditExpiry: Date?
   let modelSpecificLimits: [ModelSpecificLimit]
-  var rewardWindows: [RateLimitWindow] = []
+  var windows: [RateLimitWindow] = []
 }
 
 // 프로세스 I/O와 분리해 테스트할 수 있는 app-server 응답 해석
@@ -338,7 +340,7 @@ enum CodexRateLimitClient {
         .min()
         .map { Date(timeIntervalSince1970: TimeInterval($0)) },
       modelSpecificLimits: RateLimitParser.modelSpecificLimits(from: parsedResponse.rateLimits),
-      rewardWindows: [parsedResponse.rateLimits.rateLimits.primary, parsedResponse.rateLimits.rateLimits.secondary]
+      windows: [parsedResponse.rateLimits.rateLimits.primary, parsedResponse.rateLimits.rateLimits.secondary]
         .compactMap { $0 }
     )
   }
@@ -346,7 +348,7 @@ enum CodexRateLimitClient {
   // Codex 앱 서버 초기화와 사용량 요청 생성
   private static func appServerRequests() -> Data {
     let initializeRequest = """
-      {"id":1,"method":"initialize","params":{"clientInfo":{"name":"UsageBar","version":"1.0.0"},"capabilities":null}}
+      {"id":1,"method":"initialize","params":{"clientInfo":{"name":"WorkshopCat","version":"1.0.0"},"capabilities":null}}
       """
     let initializedNotification = """
       {"method":"initialized"}
@@ -400,6 +402,7 @@ final class UsageStore: ObservableObject {
   @Published private(set) var availableResetCredits = 0
   @Published private(set) var nearestResetCreditExpiry: Date?
   @Published private(set) var modelSpecificLimits: [ModelSpecificLimit] = []
+  @Published private(set) var windows: [RateLimitWindow] = []
   @Published private(set) var isStale = false
   @Published private(set) var lastErrorMessage: String?
   @Published private(set) var isRefreshing = false
@@ -421,8 +424,6 @@ final class UsageStore: ObservableObject {
     }
     return isStale ? .stale : .live
   }
-
-  var onLiveRateLimits: (([RateLimitWindow], Date) -> Void)?
 
   private var refreshTimer: Timer?
   private var retryTimer: Timer?
@@ -483,11 +484,11 @@ final class UsageStore: ObservableObject {
         self.availableResetCredits = usageSnapshot.availableResetCredits
         self.nearestResetCreditExpiry = usageSnapshot.nearestResetCreditExpiry
         self.modelSpecificLimits = usageSnapshot.modelSpecificLimits
+        self.windows = usageSnapshot.windows
         self.isStale = false
         self.lastErrorMessage = nil
         self.persistCurrentSnapshot()
         self.scheduleNextRefresh(usageChanged: usageChanged)
-        self.onLiveRateLimits?(usageSnapshot.rewardWindows, self.lastRefreshedAt ?? .now)
       case .failure(let error):
         self.isStale = true
         self.lastErrorMessage = error.localizedDescription
@@ -898,6 +899,7 @@ private struct UsageMetricCard: View {
 @MainActor
 private struct UsagePopoverView: View {
   @ObservedObject var usageStore: UsageStore
+  @ObservedObject var claudeMenu: ClaudeUsageMenu
   @StateObject private var analyticsStore = UsageAnalyticsStore()
   @ObservedObject var catStore: CatCollectionStore
   @AppStorage("usageGaugeColorHex") private var gaugeColorHex = ""
@@ -940,7 +942,7 @@ private struct UsagePopoverView: View {
           Text(error).font(.caption).foregroundStyle(.secondary)
           Button("고양이 백업 복원") {
             let panel = NSOpenPanel()
-            panel.message = "UsageBar 고양이 백업을 선택하세요."
+            panel.message = "\(AppIdentity.displayName) 백업 파일을 선택하세요."
             if panel.runModal() == .OK, let url = panel.url {
               catStore.restore(from: url)
             }
@@ -952,6 +954,14 @@ private struct UsagePopoverView: View {
         }
       }
       usageCard
+
+      codexWindowsCard
+
+      if claudeUsageEnabled {
+        ClaudeUsagePopover(menu: claudeMenu)
+          .padding(12)
+          .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+      }
 
       HStack(alignment: .top, spacing: 9) {
         UsageMetricCard(
@@ -993,10 +1003,10 @@ private struct UsagePopoverView: View {
         .frame(width: 21, height: 21)
         .foregroundStyle(.primary)
       VStack(alignment: .leading, spacing: 1) {
-        Text("USAGEBAR")
+        Text(verbatim: AppIdentity.displayName)
           .font(.system(size: 13, weight: .bold, design: .rounded))
-          .tracking(1.3)
-        Text("Unofficial Codex usage monitor")
+          .accessibilityAddTraits(.isHeader)
+        Text("Codex 남은 사용량")
           .font(.system(size: 10, weight: .medium))
           .foregroundStyle(.secondary)
       }
@@ -1068,6 +1078,39 @@ private struct UsagePopoverView: View {
             )
         )
     )
+  }
+
+  private var codexWindowsCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Codex 사용량").font(.headline)
+      let windows = usageStore.windows.filter { $0.windowDurationMins == 300 || $0.windowDurationMins == 10_080 }
+        .sorted { ($0.windowDurationMins ?? 0) < ($1.windowDurationMins ?? 0) }
+      if windows.isEmpty {
+        Text("사용량을 기다리는 중입니다.").foregroundStyle(.secondary)
+      } else {
+        ForEach(Array(windows.enumerated()), id: \.offset) { _, window in
+          VStack(alignment: .leading, spacing: 4) {
+            HStack {
+              Text(window.windowDurationMins == 300 ? "5시간" : "주간")
+              Spacer()
+              Text("잔여 \(window.remainingPercentage)%").fontWeight(.semibold)
+            }
+            ProgressView(value: Double(window.remainingPercentage), total: 100)
+            if let reset = window.resetsAt {
+              Text("리셋 \(Date(timeIntervalSince1970: TimeInterval(reset)).formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+      if usageStore.isStale {
+        Text("마지막으로 받은 사용량입니다. 갱신을 확인해 주세요.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(12)
+    .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
   }
 
   @ViewBuilder
@@ -1262,6 +1305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var catFrame = 0
   private var setupWindow: NSWindow?
   private var gaugeStateCancellable: AnyCancellable?
+  private var claudeStateCancellable: AnyCancellable?
   private var appearanceObservation: NSKeyValueObservation?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -1273,15 +1317,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     configureSystemObservers()
     updateLaunchAtLoginState()
     claudeMenu.setEnabled(UserDefaults.standard.bool(forKey: claudeUsageEnabledPreferenceKey))
-    usageStore.onLiveRateLimits = { [weak self] windows, received in
-      guard let self else { return }
-      for window in windows {
-        guard let period = window.windowDurationMins, let reset = window.resetsAt else { continue }
-        self.catStore.observeLimit(
-          .codex, minutes: period, used: Double(window.usedPercent),
-          resetsAt: Date(timeIntervalSince1970: TimeInterval(reset)), receivedAt: received)
-      }
-    }
     catObservation = catStore.$state.receive(on: RunLoop.main).sink { [weak self] _ in
       self?.updateCatAnimation()
       self?.redrawStatusItem()
@@ -1333,6 +1368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         usage: AnyView(
           UsagePopoverView(
             usageStore: usageStore,
+            claudeMenu: claudeMenu,
             catStore: catStore,
             onSetClaudeUsageEnabled: { [weak self] in self?.claudeMenu.setEnabled($0) },
             onToggleLaunchAtLogin: { [weak self] in self?.toggleLaunchAtLogin() },
@@ -1352,19 +1388,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     claudeMenu.refresh()
     if setupWindow == nil {
       let height = min(610, max(400, (NSScreen.main?.visibleFrame.height ?? 660) - 50))
+      let size = NSSize(width: 410, height: height)
       let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 410, height: height),
+        contentRect: NSRect(origin: .zero, size: size),
         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-      window.title = "UsageBar · 도구 연결"
-      window.minSize = NSSize(width: 360, height: 400)
+      window.title = "\(AppIdentity.displayName) · 도구 연결"
+      window.contentMinSize = NSSize(width: 360, height: 400)
       window.isReleasedWhenClosed = false
-      window.contentViewController = NSHostingController(
+      let hosting = NSHostingController(
         rootView: UsageBarSetupContent(
           usageStore: usageStore,
           claudeMenu: claudeMenu,
           onEnableClaude: { [weak self] in self?.enableClaudeFromSetup() },
           onClose: { [weak window] in window?.close() }
         ))
+      hosting.sizingOptions = []
+      window.contentViewController = hosting
+      window.setContentSize(size)
       window.center()
       setupWindow = window
     }
@@ -1381,6 +1421,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   // 사용량 변경을 메뉴바 게이지에 반영
   private func observeUsageStore() {
+    claudeStateCancellable = Publishers.CombineLatest(claudeMenu.$snapshot, claudeMenu.$enabled)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _, _ in self?.redrawStatusItem() }
     gaugeStateCancellable = Publishers.CombineLatest4(
       usageStore.$remainingPercentage,
       usageStore.$windowDurationMins,
@@ -1411,6 +1454,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let percentageText = remainingPercentage.map { "\($0)%" } ?? "—"
     let staleDescription = isStale && remainingPercentage != nil ? " · 데이터가 오래됨" : ""
+    if claudeMenu.enabled {
+      let snapshot = claudeMenu.snapshot?.active(at: .now)
+      let window = snapshot?.sevenDay ?? snapshot?.fiveHour
+      let claudeText = window.map { "\($0.remainingPercentage)%" } ?? "—"
+      let period = snapshot?.sevenDay == nil ? "5시간" : "주간"
+      let codexPeriod = windowDurationMins.map { UsageWindowPresentation(durationMinutes: $0).period } ?? "기간 확인 중"
+      statusButton.image = nil
+      statusButton.imagePosition = .noImage
+      statusButton.attributedTitle = providerStatusTitle(claude: claudeText, codex: percentageText)
+      let claudeDescription = window == nil ? "사용량 대기 중" : "\(period) 잔여 \(claudeText)"
+      let description = "Codex \(codexPeriod) 잔여 \(percentageText)\(staleDescription) · Claude \(claudeDescription)"
+      statusButton.toolTip = description
+      statusButton.setAccessibilityLabel(description)
+      return
+    }
     if catStore.enabled && catStore.state.display != .original {
       let cat = catStore.displayedCat
       let kind = cat.flatMap { CatCatalog.kind($0.kindID) }
@@ -1463,6 +1521,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let usageDescription = "Codex \(period)잔여 사용률 \(percentageText)\(staleDescription)"
     statusButton.toolTip = usageDescription
     statusButton.setAccessibilityLabel(usageDescription)
+  }
+
+  private func providerStatusTitle(claude: String, codex: String) -> NSAttributedString {
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+      .foregroundColor: NSColor.labelColor,
+    ]
+    let title = NSMutableAttributedString(string: "")
+    func appendProvider(bundleID: String, resource: String?, fallback: String, value: String) {
+      if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+        let image = resource.flatMap({ NSImage(contentsOf: app.appendingPathComponent("Contents/Resources/\($0)")) })
+          ?? (resource == nil ? NSWorkspace.shared.icon(forFile: app.path) : nil)
+      {
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = NSRect(x: 0, y: -2, width: 15, height: 15)
+        title.append(NSAttributedString(attachment: attachment))
+      } else {
+        title.append(NSAttributedString(string: fallback, attributes: attributes))
+      }
+      title.append(NSAttributedString(string: " \(value)", attributes: attributes))
+    }
+    appendProvider(bundleID: "com.anthropic.claudefordesktop", resource: nil, fallback: "Claude", value: claude)
+    title.append(NSAttributedString(string: "  ", attributes: attributes))
+    appendProvider(bundleID: "com.openai.codex", resource: "icon-codex-light.png", fallback: "Codex", value: codex)
+    return title
   }
 
   // 잔여율 숫자와 퍼센트 기호의 위계를 분리한 메뉴바 타이포 생성
@@ -1532,10 +1616,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   // 메뉴바 클릭 시 사용량 상세 popover 표시 전환
   @objc private func handleStatusItemClick() {
-    if let event = NSApp.currentEvent, catStore.enabled,
+    if let event = NSApp.currentEvent,
       event.type == .rightMouseUp || event.modifierFlags.contains(.control)
     {
-      showCatMenu()
+      showStatusMenu()
     } else if usagePopover.isShown {
       usagePopover.performClose(nil)
     } else {
@@ -1546,19 +1630,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func showUsagePopover() {
     guard let statusButton = statusItem.button, !usagePopover.isShown else { return }
     if usageStore.shouldRefreshOnMenuOpen { usageStore.refreshUsage() }
+    claudeMenu.refresh()
     refreshCats()
     NSApp.activate(ignoringOtherApps: true)
     usagePopover.show(relativeTo: statusButton.bounds, of: statusButton, preferredEdge: .minY)
   }
 
-  private func showCatMenu() {
+  private func showStatusMenu() {
     let menu = NSMenu()
-    for (title, action) in [
-      ("UsageBar 열기", #selector(revealPopover)),
+    var actions = [
+      ("\(AppIdentity.displayName) 열기", #selector(revealPopover)),
       ("새로고침", #selector(refreshFromMenu)),
-      ("바탕화면 고양이 켜기/끄기", #selector(toggleCatDesktop)),
-      ("종료", #selector(quitFromMenu)),
-    ] {
+    ]
+    if catStore.enabled {
+      let title = catDesktop.wantsVisible ? "바탕화면 고양이 끄기" : "바탕화면 고양이 켜기"
+      actions.append((title, #selector(toggleCatDesktop)))
+    }
+    actions.append(("개발자에게 피드백", #selector(openFeedbackMail)))
+    actions.append(("종료", #selector(quitFromMenu)))
+    for (title, action) in actions {
       let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
       item.target = self
     }
@@ -1573,6 +1663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     refreshCats(force: true)
   }
   @objc private func toggleCatDesktop() { catDesktop.toggle() }
+  @objc private func openFeedbackMail() { NSWorkspace.shared.open(feedbackEmailURL) }
   @objc private func quitFromMenu() { NSApp.terminate(nil) }
 
   private func updateCatAnimation() {
@@ -1600,13 +1691,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func refreshCats(force: Bool = false) {
     guard catStore.enabled else { return }
     catStore.refresh(force: force)
-    guard catStore.state.providers.contains(.claude), let snapshot = ClaudeUsageSnapshot.readCache() else { return }
-    for (period, window) in [(300, snapshot.fiveHour), (10080, snapshot.sevenDay)] {
-      guard let window else { continue }
-      catStore.observeLimit(
-        .claude, minutes: period, used: window.usedPercentage, resetsAt: window.resetDate,
-        receivedAt: snapshot.receivedAt)
-    }
   }
 
   func application(_ application: NSApplication, open urls: [URL]) {
@@ -1740,7 +1824,8 @@ private struct UsageBarSetupContent: View {
   var body: some View {
     UsageBarSetupView(
       codexStatus: codexStatus, codexExecutablePath: codexExecutablePath,
-      isCodexRefreshing: usageStore.isRefreshing, claudeStatus: claudeStatus, claudeEnabled: claudeEnabled,
+      isCodexRefreshing: usageStore.isRefreshing, isCodexConnected: usageStore.dataStatus == .live,
+      claudeStatus: claudeStatus, claudeEnabled: claudeEnabled,
       claudeCheck: claudeMenu.connectionCheck, claudeLastReceivedAt: claudeMenu.lastReceivedAt,
       onSetCodexExecutablePath: setCodexExecutablePath,
       onRefreshCodex: { usageStore.refreshUsage() },
@@ -1775,7 +1860,7 @@ enum UsageBarEntryPoint {
       do {
         try ClaudeUsageSnapshot.captureStatusLine()
       } catch {
-        FileHandle.standardError.write(Data("UsageBar could not save Claude usage.\n".utf8))
+        FileHandle.standardError.write(Data("\(AppIdentity.displayName)에서 Claude 사용량을 저장하지 못했습니다.\n".utf8))
         exit(EXIT_FAILURE)
       }
       return

@@ -5,7 +5,8 @@ import Testing
 
 struct UsageBarSetupRequestTests {
   @Test func copiedRequestIncludesCurrentAppCommandAndKeepsAuthenticationLocal() throws {
-    let executable = URL(fileURLWithPath: #"/Applications/Harmon's "Usage Bar".app/Contents/MacOS/CodexUsageMenuBar"#)
+    let executable = URL(
+      fileURLWithPath: #"/Applications/Harmon's "Apps"/작업실 고양이.app/Contents/MacOS/CodexUsageMenuBar"#)
     let request = try UsageBarSetupRequest.text(executable: executable)
     let start = try #require(request.range(of: "\n{\n"))
     let end = try #require(request.range(of: "\n}\n", range: start.upperBound..<request.endIndex))
@@ -22,9 +23,10 @@ struct UsageBarSetupRequestTests {
   }
 
   @Test func copiedRequestChecksAuthenticationAndUsesTheActiveClaudeSettings() throws {
-    let executable = URL(fileURLWithPath: "/Applications/UsageBar.app/Contents/MacOS/CodexUsageMenuBar")
+    let executable = URL(fileURLWithPath: "/Applications/작업실 고양이.app/Contents/MacOS/CodexUsageMenuBar")
     let request = try UsageBarSetupRequest.text(executable: executable)
 
+    #expect(request.hasPrefix("이 Mac에 설치한 작업실 고양이에 AI 도구를 연결해 주세요."))
     #expect(request.contains("계정 한도를 조회하려면 ChatGPT 계정 로그인이 필요합니다"))
     #expect(request.contains("API 키 로그인 상태"))
     #expect(request.contains("`/status`의 `Setting sources`"))

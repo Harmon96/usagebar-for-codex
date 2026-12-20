@@ -30,9 +30,11 @@ struct CodexCLI {
     guard let executable else { return nil }
 
     // npm's CLI launcher uses /usr/bin/env node. Keep the selected Node installation ahead of other ones.
+    let executableDirectory = executable.deletingLastPathComponent()
+    let nodeDirectory = nodeDirectory(forLauncher: executable) ?? executableDirectory
     let fallbackPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     let path =
-      [executable.deletingLastPathComponent().path] + commonDirectories.map(\.path)
+      [nodeDirectory.path, executableDirectory.path] + commonDirectories.map(\.path)
       + (inheritedPath.isEmpty ? fallbackPath : inheritedPath)
     var seen = Set<String>()
     var launchEnvironment = environment
@@ -50,6 +52,18 @@ struct CodexCLI {
       FileManager.default.isExecutableFile(atPath: executable.path)
     else { return nil }
     return executable
+  }
+
+  private static func nodeDirectory(forLauncher executable: URL) -> URL? {
+    var launcher = executable
+    var visited = Set<URL>()
+    while visited.insert(launcher).inserted {
+      let directory = launcher.deletingLastPathComponent()
+      if validatedExecutable(at: directory.appending(path: "node").path) != nil { return directory }
+      guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: launcher.path) else { break }
+      launcher = URL(fileURLWithPath: target, relativeTo: directory).standardizedFileURL
+    }
+    return nil
   }
 
   private static func nvmCodex(home: URL, nvmDirectory: String?) -> URL? {

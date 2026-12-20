@@ -54,7 +54,6 @@ struct CatCollectionBenchmark {
       let expectedTokens = Int64(expectedRecords) * sampleTokens
       precondition(store.error == nil, "\(label): \(store.error ?? "")")
       precondition(store.state.progress == expectedTokens, "\(label): wrong growth")
-      precondition(store.state.coinRemainder == expectedTokens, "\(label): wrong coin progress")
       precondition(store.state.daily.reduce(0) { $0 + $1.tokens } == expectedTokens, "\(label): wrong daily total")
       print(
         String(
@@ -67,7 +66,7 @@ struct CatCollectionBenchmark {
     try await measure("unchanged 50,000 records", expectedRecords: initialRecords)
     try appendLog(to: appendedFile, timestamp: timestamp)
     try await measure("append one record", expectedRecords: initialRecords + 1)
-    print("Verified sample counts, growth, coin progress, and daily totals after all scans.")
+    print("Verified sample counts, growth, and daily totals after all scans.")
   }
 
   private static func writeInitialLogs(to directory: URL, timestamp: String) throws -> URL {

@@ -16,9 +16,10 @@ struct CatDesktopBallFrame {
 
 struct CatDesktopMotion {
   private enum Action {
-    case walk, groom, roll, chase, fetch
+    case walk, groom, roll, chase, fetch, earFlick, stretch, doze
 
-    static let roamingActions: [Self] = [.walk, .groom, .roll, .chase]
+    static let roamingActions: [Self] = [.walk, .earFlick, .groom, .stretch, .roll, .chase, .doze]
+    static let stationaryActions: [Self] = [.earFlick, .stretch, .doze]
 
     var pose: CatDesktopPose {
       switch self {
@@ -26,6 +27,9 @@ struct CatDesktopMotion {
       case .groom: .grooming
       case .roll: .rolling
       case .chase, .fetch: .chasing
+      case .earFlick: .earFlick
+      case .stretch: .stretching
+      case .doze: .dozing
       }
     }
 
@@ -35,6 +39,16 @@ struct CatDesktopMotion {
       case .groom: 7
       case .roll: 7
       case .chase, .fetch: 12
+      case .earFlick: 6
+      case .stretch, .doze: 2
+      }
+    }
+
+    func frame(at elapsed: TimeInterval) -> Int {
+      let frame = Int(elapsed * framesPerSecond)
+      return switch self {
+      case .earFlick, .stretch: min(3, frame)
+      default: frame
       }
     }
   }
@@ -65,6 +79,7 @@ struct CatDesktopMotion {
   }
 
   private var action: Action?
+  private var roaming = true
   private var deck = Action.roamingActions
   private var lastAction: Action?
   private var remaining: TimeInterval = 2.5
@@ -75,16 +90,33 @@ struct CatDesktopMotion {
   private var ballThrow: BallThrow?
 
   var isFetching: Bool { action == .fetch }
+  var stationaryTickInterval: TimeInterval { 1 / max(4, 2 * (action?.framesPerSecond ?? 2)) }
+
+  private var availableActions: [Action] { roaming ? Action.roamingActions : Action.stationaryActions }
 
   // Keep the action order when interrupted, so the cat still gets to its next activity.
-  mutating func reset(delay: TimeInterval = 2.5) {
+  mutating func reset(delay: TimeInterval = 2.5, roaming: Bool? = nil) {
+    if let roaming, roaming != self.roaming {
+      self.roaming = roaming
+      deck = availableActions
+    }
     pause(for: delay.isFinite ? max(0, delay) : 2.5)
   }
 
-  mutating func throwBall(from origin: CGPoint, within bounds: CGRect) {
+  mutating func throwBall<R: RandomNumberGenerator>(
+    from origin: CGPoint, within bounds: CGRect, using random: inout R
+  ) {
     let area = Self.usableBounds(bounds, near: origin)
     let cat = Self.clamp(origin, to: area)
-    let direction: CGFloat = area.maxX - cat.x >= cat.x - area.minX ? 1 : -1
+    let leftSpace = cat.x - area.minX
+    let rightSpace = area.maxX - cat.x
+    let minimumChaseDistance = BallThrow.reach * 2
+    let direction: CGFloat =
+      if leftSpace >= minimumChaseDistance, rightSpace >= minimumChaseDistance {
+        Bool.random(using: &random) ? 1 : -1
+      } else {
+        rightSpace >= leftSpace ? 1 : -1
+      }
     let start = Self.clamp(CGPoint(x: cat.x + direction * 25, y: cat.y), to: area)
     let destination = Self.clamp(CGPoint(x: cat.x + direction * 238, y: cat.y), to: area)
     pause(for: 2.05)
@@ -105,7 +137,7 @@ struct CatDesktopMotion {
         if action == nil {
           beginAction(from: position, within: area, using: &random)
         } else {
-          pause(for: Double.random(in: 0.9...1.9, using: &random))
+          pause(for: Double.random(in: roaming ? 0.9...1.9 : 4...8, using: &random))
         }
       }
       let step = min(budget, remaining)
@@ -126,7 +158,7 @@ struct CatDesktopMotion {
       origin: position,
       pose: restingByBall ? .idle : action?.pose ?? .idle,
       facingRight: facingRight,
-      animationFrame: restingByBall ? 0 : Int(elapsed * (action?.framesPerSecond ?? 3)),
+      animationFrame: restingByBall ? 0 : action?.frame(at: elapsed) ?? Int(elapsed * 3),
       butterfly: flight.map { Self.clamp($0.position, to: area) },
       ball: ball.map { CatDesktopBallFrame(position: Self.clamp($0.position, to: area), lift: $0.lift) }
     )
@@ -145,7 +177,7 @@ struct CatDesktopMotion {
     from origin: CGPoint, within bounds: CGRect, using random: inout R
   ) {
     if deck.isEmpty {
-      deck = Action.roamingActions.shuffled(using: &random)
+      deck = availableActions.shuffled(using: &random)
       if deck.first == lastAction { deck.swapAt(0, 1) }
     }
     let next = deck.removeFirst()
@@ -163,6 +195,12 @@ struct CatDesktopMotion {
       remaining = Double.random(in: 2.3...3.2, using: &random)
     case .roll:
       remaining = Double.random(in: 1.8...2.6, using: &random)
+    case .earFlick:
+      remaining = 0.7
+    case .stretch:
+      remaining = 2
+    case .doze:
+      remaining = Double.random(in: 7...12, using: &random)
     case .chase:
       let direction: CGFloat = bounds.maxX - origin.x >= origin.x - bounds.minX ? 1 : -1
       let nearby = CGPoint(
@@ -199,7 +237,7 @@ struct CatDesktopMotion {
       let target = Self.clamp(ballThrow.frame(at: elapsed + step).position, to: bounds)
       let distance = Self.distance(from: origin, to: target)
       return Self.approach(from: origin, to: target, by: min(185 * step, max(0, distance - BallThrow.reach)))
-    case .groom, .roll, nil:
+    case .groom, .roll, .earFlick, .stretch, .doze, nil:
       return origin
     }
   }
