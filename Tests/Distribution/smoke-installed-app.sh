@@ -31,7 +31,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-mkdir -p "$mount_point" "$fixture_dir/new" "$fixture_dir/previous"
+mkdir -p "$mount_point" "$fixture_dir/new" "$fixture_dir/upgrade"
 
 cat > "$fixture_dir/isolate.sb" <<'PROFILE'
 (version 1)
@@ -69,7 +69,7 @@ install_dmg() {
   hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" -quiet "$dmg"
   mounted=true
   [[ "$(readlink "$mount_point/Applications")" == /Applications ]]
-  ditto "$mount_point/UsageBar.app" "$destination"
+  ditto "$mount_point/${destination##*/}" "$destination"
   codesign --verify --strict --all-architectures "$destination"
   hdiutil detach -quiet "$mount_point"
   mounted=false
@@ -77,12 +77,14 @@ install_dmg() {
 
 setup_profile() {
   profile=$1
-  database="$profile/Library/Application Support/app.usagebar.menubar/cats/collection.sqlite"
+  local app_support="$profile/Library/Application Support/app.usagebar.menubar"
+  legacy_database="$app_support/cats/collection.sqlite"
+  current_database="$app_support/cats/v2/collection.sqlite"
+  claude_cache="$app_support/claude-usage.json"
   mkdir -p "$profile/.local/bin" "$profile/.codex/sessions"
   isolated=(
     /usr/bin/sandbox-exec -D USAGEBAR_QA_REAL_PROFILE="$real_profile" -f "$fixture_dir/isolate.sb"
     /usr/bin/env -i PATH=/usr/bin:/bin CFFIXED_USER_HOME="$profile" CFPREFERENCES_AVOID_DAEMON=1
-    USAGEBAR_QA_DIRECTORY="$profile"
   )
   "${isolated[@]}" "$fixture_dir/profile-probe" "$profile" "$real_profile"
   cat > "$profile/.local/bin/codex" <<'CLI'
@@ -97,8 +99,8 @@ case "$initialize $initialized $limits" in
   *) exit 3 ;;
 esac
 printf '%s\n' '{"id":1,"result":{"userAgent":"codex-cli/0.172.0"}}'
-printf '%s\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":10080,"resetsAt":2000000000}}}}'
-printf '%s\n' "quota-request answered" >> "$USAGEBAR_QA_DIRECTORY/codex-fixture.txt"
+printf '%s\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":10080,"resetsAt":2000000000},"secondary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":2000000000}}}}'
+printf 'answered\n' > "${0%/*}/quota-request"
 if IFS= read -r extra; then exit 4; fi
 CLI
   chmod 700 "$profile/.local/bin/codex"
@@ -110,6 +112,13 @@ launch_app() {
   "${isolated[@]}" "$bundle/Contents/MacOS/CodexUsageMenuBar" \
     -codexExecutablePath "$profile/.local/bin/codex" -claudeUsageEnabled YES > "$app_log" 2>&1 &
   app_pid=$!
+}
+
+capture_claude_usage() {
+  local bundle=$1 percentage=$2
+  printf '{"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":2000000000}}}\n' "$percentage" |
+    "${isolated[@]}" "$bundle/Contents/MacOS/CodexUsageMenuBar" --capture-claude-usage
+  [[ "$(plutil -extract sevenDay.usedPercentage raw -o - "$claude_cache")" == "$percentage" ]]
 }
 
 state_value() {
@@ -150,11 +159,13 @@ pet="json_extract(payload, '$.activeID')"
 daily="json_extract(payload, '$.daily[0].tokens')"
 last_scan="json_extract(payload, '$.lastScan')"
 
-candidate_app="$fixture_dir/new/UsageBar.app"
-previous_app="$fixture_dir/previous/UsageBar.app"
+candidate_app="$fixture_dir/new/작업실 고양이.app"
+previous_app="$fixture_dir/upgrade/UsageBar.app"
+upgraded_app="$fixture_dir/upgrade/작업실 고양이.app"
 install_dmg "$candidate_dmg" "$candidate_app"
 install_dmg "$previous_dmg" "$previous_app"
 setup_profile "$fixture_dir/first-profile"
+database=$current_database
 launch_app "$candidate_app" fresh
 await_value 1 "$enabled"
 await_value box "$phase"
@@ -166,16 +177,14 @@ await_value kitten "$phase"
 await_value 100000 "$progress"
 await_value 600000 "$daily"
 [[ -n "$(state_value "$pet")" ]]
-[[ -s "$profile/codex-fixture.txt" ]]
-printf 'Fresh install started the collection, requested mock Codex quota, and earned the first cat from 600000 tokens.\n'
-claude_cache="$profile/Library/Application Support/app.usagebar.menubar/claude-usage.json"
-printf '{"rate_limits":{"seven_day":{"used_percentage":30,"resets_at":2000000000}}}\n' |
-  "${isolated[@]}" "$candidate_app/Contents/MacOS/CodexUsageMenuBar" --capture-claude-usage
-[[ "$(plutil -extract sevenDay.usedPercentage raw -o - "$claude_cache")" == 30 ]]
+[[ -s "$profile/.local/bin/quota-request" ]]
+printf 'Fresh install started the collection, queried Codex quota, and earned the first cat from 600000 tokens.\n'
+capture_claude_usage "$candidate_app" 30
 printf 'Installed binary captured mock Claude usage in the isolated profile.\n'
 stop_app
 
 setup_profile "$fixture_dir/upgrade-profile"
+database=$legacy_database
 launch_app "$previous_app" preview
 await_value 1 "$enabled"
 await_value box "$phase"
@@ -191,15 +200,17 @@ await_value 600000 "$daily"
 previous_pet="$(state_value "$pet")"
 previous_scan="$(state_value "$last_scan")"
 [[ -n "$previous_pet" && -n "$previous_scan" ]]
+capture_claude_usage "$previous_app" 30
 stop_app
 
 # Seed supported collection settings in the fixture created by the previous app.
 # The isolated native launch has no access to the host's preferences daemon.
 /usr/bin/sqlite3 "$database" \
   "UPDATE state SET payload = CAST(json_set(CAST(payload AS TEXT), '$.difficulty', 200, '$.display', 'catOnly') AS BLOB) WHERE id = 1;"
-mv "$previous_app" "$fixture_dir/previous/UsageBar-preview.app"
-install_dmg "$candidate_dmg" "$previous_app"
-launch_app "$previous_app" upgrade
+mv "$previous_app" "$fixture_dir/UsageBar-preview.app"
+install_dmg "$candidate_dmg" "$upgraded_app"
+database=$current_database
+launch_app "$upgraded_app" upgrade
 await_value "$previous_pet" "$pet"
 await_value 1 "json_extract(payload, '$.lastScan') > $previous_scan"
 await_value 100000 "$progress"
@@ -207,14 +218,31 @@ await_value 600000 "$daily"
 [[ "$(state_value "json_array_length(payload, '$.pets')")" == 1 ]]
 await_value 200 "json_extract(payload, '$.difficulty')"
 await_value catOnly "json_extract(payload, '$.display')"
-printf 'Preview-to-candidate replacement preserved the cat identity, progress, collection settings, and token totals.\n'
+[[ "$(plutil -extract sevenDay.usedPercentage raw -o - "$claude_cache")" == 30 ]]
+capture_claude_usage "$upgraded_app" 45
+printf 'The renamed app preserved the cat identity, progress, collection settings, and token totals, and captured Claude usage in the existing cache.\n'
 stop_app
+
+# Reopening the public preview must leave the upgraded collection and its progress intact.
+database=$legacy_database
+/usr/bin/sqlite3 "$database" \
+  "UPDATE state SET payload = CAST(json_set(CAST(payload AS TEXT), '$.progress', 4242) AS BLOB) WHERE id = 1;"
+launch_app "$fixture_dir/UsageBar-preview.app" reopen-preview
+await_value 4242 "$progress"
+await_value 1 "json_extract(payload, '$.lastScan') > $previous_scan"
+stop_app
+database=$current_database
+launch_app "$upgraded_app" reopen-upgrade
+await_value "$previous_pet" "$pet"
+await_value 100000 "$progress"
+stop_app
+printf 'Reopening the preview left the upgraded collection intact.\n'
 
 backup="$(dirname "$database")/Backups/manual-smoke.sqlite"
 mkdir -p "$(dirname "$backup")"
 /usr/bin/sqlite3 -readonly "$database" ".backup \"$backup\""
 mv "$database" "$fixture_dir/before-recovery.sqlite"
-launch_app "$previous_app" recovery
+launch_app "$upgraded_app" recovery
 await_value "$previous_pet" "$pet"
 await_value 100000 "$progress"
 await_value 600000 "$daily"

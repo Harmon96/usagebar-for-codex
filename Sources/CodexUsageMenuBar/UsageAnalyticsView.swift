@@ -66,7 +66,7 @@ final class UsageAnalyticsWindowController: NSWindowController {
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered, defer: false
     )
-    window.title = "UsageBar · 사용 기록"
+    window.title = "\(AppIdentity.displayName) · 사용 기록"
     window.minSize = NSSize(width: 850, height: 600)
     window.isReleasedWhenClosed = false
     super.init(window: window)

@@ -37,21 +37,82 @@ struct CatDesktopSprite: Equatable {
   var pose: CatDesktopPose = .idle
   var frame = 0
   var facingRight = false
+  var isPurring = false
 
-  var mirrorsArtwork: Bool { facingRight && pose != .carried }
+  var mirrorsArtwork: Bool { facingRight }
+}
+
+struct CatDesktopPetting {
+  private static let bellyUpCount = 3
+  private var catID: UUID?
+  private var lastPetAt: TimeInterval = 0
+  private var count = 0
+
+  mutating func pet(_ id: UUID, at now: TimeInterval) {
+    if catID == id, count == Self.bellyUpCount, isReacting(at: now) { return }
+    count = catID == id && now - lastPetAt <= 2 ? min(count + 1, Self.bellyUpCount) : 1
+    catID = id
+    lastPetAt = now
+  }
+
+  func isReacting(at now: TimeInterval) -> Bool {
+    count > 0 && now - lastPetAt < (count == Self.bellyUpCount ? 1.8 : 1.05)
+  }
+
+  func sprite(for id: UUID?, at now: TimeInterval, reduceMotion: Bool, facingRight: Bool) -> CatDesktopSprite? {
+    guard id == catID, isReacting(at: now) else { return nil }
+    let elapsed = now - lastPetAt
+    if count == Self.bellyUpCount {
+      let frame = reduceMotion ? 1 : min(3, Int(elapsed * 2.5))
+      return CatDesktopSprite(pose: .rolling, frame: frame, facingRight: facingRight)
+    }
+    let frame = reduceMotion ? 0 : min(3, Int(elapsed * 4))
+    return CatDesktopSprite(pose: .petted, frame: frame, facingRight: facingRight, isPurring: count > 1)
+  }
+}
+
+struct CatDesktopBowl {
+  enum Contents { case food, water }
+
+  private static let frames = [1, 2, 3, 2]
+
+  let contents: Contents
+  let catID: UUID
+  let startedAt: TimeInterval
+
+  func sprite(for id: UUID?, at now: TimeInterval, reduceMotion: Bool, facingRight: Bool) -> CatDesktopSprite? {
+    let elapsed = now - startedAt
+    guard catID == id, (0..<4).contains(elapsed) else { return nil }
+    let frame =
+      if reduceMotion { 1 } else if elapsed < 0.25 { 0 } else {
+        Self.frames[Int((elapsed - 0.25) * 6) % Self.frames.count]
+      }
+    return CatDesktopSprite(pose: contents == .water ? .drinking : .eating, frame: frame, facingRight: facingRight)
+  }
 }
 
 struct CatDesktopDrag {
   let startedAt: TimeInterval
+  let facingRight: Bool
   private let initialOffset: NSPoint
   private let grabOffset: NSPoint
   private var offset: NSPoint
 
-  init(offset: NSPoint, grabOffset: NSPoint?, startedAt: TimeInterval) {
+  init(
+    offset: NSPoint, panelWidth: CGFloat, spriteSize: CGFloat, grabPoint: CGPoint?, startedAt: TimeInterval,
+    currentFacingRight: Bool
+  ) {
     self.startedAt = startedAt
     initialOffset = offset
-    self.grabOffset = grabOffset ?? offset
     self.offset = offset
+    let center = panelWidth / 2
+    let facingRight = grabPoint == nil || offset.x == center ? currentFacingRight : offset.x > center
+    self.facingRight = facingRight
+    grabOffset =
+      grabPoint.map { point in
+        let x = facingRight ? 1 - point.x : point.x
+        return NSPoint(x: (panelWidth - spriteSize) / 2 + spriteSize * x, y: spriteSize * (1 - point.y))
+      } ?? offset
   }
 
   var isAligning: Bool { offset != grabOffset }
@@ -78,6 +139,22 @@ private enum CatDesktopProp: Equatable {
   case ball
 }
 
+enum CatDesktopSize: Double, CaseIterable {
+  case verySmall = 64
+  case small = 96
+  case medium = 128
+  case large = 160
+
+  var title: String {
+    switch self {
+    case .verySmall: "매우 작게"
+    case .small: "작게"
+    case .medium: "중간"
+    case .large: "크게"
+    }
+  }
+}
+
 @MainActor
 final class CatDesktopController: NSObject, ObservableObject {
   static let visibilityPreferenceKey = "cat.desktop.visible"
@@ -94,11 +171,12 @@ final class CatDesktopController: NSObject, ObservableObject {
   private var motionTimerTracksDrag = false
   private var lastTick = ProcessInfo.processInfo.systemUptime
   private var drag: CatDesktopDrag?
-  private var pettingStartedAt: TimeInterval?
+  private var petting = CatDesktopPetting()
+  private var bowl: CatDesktopBowl?
   private var activities: [String: CatAgentActivity] = [:]
   private var expirationTasks: [String: Task<Void, Never>] = [:]
 
-  @Published private(set) var size: CGFloat
+  @Published private(set) var desktopSize: CatDesktopSize
   @Published private(set) var lowPower: Bool
   @Published private(set) var roaming: Bool
   @Published private(set) var sprite = CatDesktopSprite()
@@ -117,7 +195,7 @@ final class CatDesktopController: NSObject, ObservableObject {
     self.onOpen = onOpen
     self.preferences = preferences
     let savedSize = preferences.double(forKey: "cat.desktop.size")
-    size = savedSize == 128 || savedSize == 160 ? savedSize : 96
+    desktopSize = CatDesktopSize(rawValue: savedSize) ?? .small
     lowPower = preferences.bool(forKey: "cat.desktop.lowPower")
     roaming = preferences.object(forKey: "cat.desktop.roaming") as? Bool ?? true
   }
@@ -138,7 +216,9 @@ final class CatDesktopController: NSObject, ObservableObject {
       panel?.contentView = nil
       panel = nil
       drag = nil
-      pettingStartedAt = nil
+      petting = CatDesktopPetting()
+      bowl = nil
+      updateSprite(CatDesktopSprite(facingRight: sprite.facingRight))
       return
     }
     if let panel {
@@ -152,7 +232,7 @@ final class CatDesktopController: NSObject, ObservableObject {
       backing: .buffered, defer: false
     )
     panel.identifier = NSUserInterfaceItemIdentifier("UsageBarDesktopCat")
-    panel.title = "UsageBar 바탕화면 고양이"
+    panel.title = "\(AppIdentity.displayName) · 바탕화면"
     panel.isReleasedWhenClosed = false
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -166,7 +246,7 @@ final class CatDesktopController: NSObject, ObservableObject {
     hostingView.addGestureRecognizer(pan)
     panel.contentView = hostingView
     self.panel = panel
-    motion.reset()
+    motion.reset(roaming: roaming)
     panel.orderFrontRegardless()
     scheduleMotion()
   }
@@ -215,11 +295,13 @@ final class CatDesktopController: NSObject, ObservableObject {
     updateActivity()
   }
 
-  func setSize(_ value: CGFloat) {
-    guard [96, 128, 160].contains(value), size != value else { return }
+  var size: CGFloat { CGFloat(desktopSize.rawValue) }
+
+  func setSize(_ value: CatDesktopSize) {
+    guard desktopSize != value else { return }
     let origin = panel?.frame.origin
-    size = value
-    preferences.set(Double(value), forKey: "cat.desktop.size")
+    desktopSize = value
+    preferences.set(value.rawValue, forKey: "cat.desktop.size")
     if let origin {
       panel?.setFrame(visibleFrame(around: origin), display: true)
       restartMotion(after: 2.5)
@@ -240,14 +322,21 @@ final class CatDesktopController: NSObject, ObservableObject {
   }
 
   func petCat() {
-    guard displayedCat != nil else {
+    guard let cat = displayedCat else {
       openHome()
       return
     }
-    if motion.isFetching { restartMotion(after: 2.5) }
-    pettingStartedAt = ProcessInfo.processInfo.systemUptime
-    updateSprite(CatDesktopSprite(pose: .petted, frame: 0, facingRight: sprite.facingRight))
-    scheduleMotion()
+    if bowl != nil || motion.isFetching || sprite.pose == .dozing { restartMotion(after: 2.5) }
+    petting.pet(cat.id, at: ProcessInfo.processInfo.systemUptime)
+    animate()
+  }
+
+  func showBowl(_ contents: CatDesktopBowl.Contents) {
+    guard let cat = displayedCat, panel != nil, drag == nil else { return }
+    restartMotion(after: 2.5)
+    petting = CatDesktopPetting()
+    bowl = CatDesktopBowl(contents: contents, catID: cat.id, startedAt: ProcessInfo.processInfo.systemUptime)
+    animate()
   }
 
   func throwBall() {
@@ -255,9 +344,10 @@ final class CatDesktopController: NSObject, ObservableObject {
       let panel, let screen = panel.screen?.visibleFrame ?? screenFrame(for: panel.frame)
     else { return }
 
-    pettingStartedAt = nil
+    petting = CatDesktopPetting()
+    bowl = nil
     clearProp()
-    motion.throwBall(from: panel.frame.origin, within: movementBounds(in: screen))
+    motion.throwBall(from: panel.frame.origin, within: movementBounds(in: screen), using: &random)
     lastTick = ProcessInfo.processInfo.systemUptime
     animate()
   }
@@ -281,17 +371,17 @@ final class CatDesktopController: NSObject, ObservableObject {
       let travel = gesture.translation(in: nil)
       let origin = panel.frame.origin
       let now = ProcessInfo.processInfo.systemUptime
-      let scruff = CatArt.carriedGrabPoint
-      let grabOffset = NSPoint(x: (panel.frame.width - size) / 2 + size * scruff.x, y: size * (1 - scruff.y))
-      drag = CatDesktopDrag(
+      let hasCat = displayedCat != nil
+      let startedDrag = CatDesktopDrag(
         offset: NSPoint(x: pointer.x - travel.x - origin.x, y: pointer.y - travel.y - origin.y),
-        grabOffset: displayedCat == nil ? nil : grabOffset,
-        startedAt: now
+        panelWidth: panel.frame.width, spriteSize: size, grabPoint: hasCat ? CatArt.carriedGrabPoint : nil,
+        startedAt: now, currentFacingRight: sprite.facingRight
       )
-      pettingStartedAt = nil
+      drag = startedDrag
+      petting = CatDesktopPetting()
       restartMotion(after: 8)
-      if displayedCat != nil {
-        updateSprite(CatDesktopSprite(pose: .carried, frame: 0, facingRight: sprite.facingRight))
+      if hasCat {
+        updateSprite(CatDesktopSprite(pose: .carried, frame: 0, facingRight: startedDrag.facingRight))
       }
       scheduleMotion()
       moveDraggedCat(to: pointer, panel: panel, at: now)
@@ -326,8 +416,11 @@ final class CatDesktopController: NSObject, ObservableObject {
   private var motionInterval: TimeInterval {
     if drag?.isAligning == true { return 1.0 / 30.0 }
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if pettingStartedAt != nil || drag != nil { return reduceMotion ? 0.25 : 1.0 / 12.0 }
-    if reduceMotion || (!roaming && !motion.isFetching) || displayedCat == nil { return 1 }
+    if drag != nil || bowl != nil || petting.isReacting(at: ProcessInfo.processInfo.systemUptime) {
+      return reduceMotion ? 0.25 : 1.0 / 12.0
+    }
+    if reduceMotion || displayedCat == nil { return 1 }
+    if !roaming && !motion.isFetching { return motion.stationaryTickInterval }
     return 1.0 / (lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled ? 12.0 : 30.0)
   }
 
@@ -348,7 +441,8 @@ final class CatDesktopController: NSObject, ObservableObject {
   }
 
   private func restartMotion(after delay: TimeInterval) {
-    motion.reset(delay: delay)
+    bowl = nil
+    motion.reset(delay: delay, roaming: roaming)
     if sprite.pose != .idle { sprite = CatDesktopSprite(frame: 0, facingRight: sprite.facingRight) }
     clearProp()
   }
@@ -360,7 +454,8 @@ final class CatDesktopController: NSObject, ObservableObject {
   private func animate() {
     guard let panel else { return }
     let now = ProcessInfo.processInfo.systemUptime
-    let delta = min(max(0, now - lastTick), 0.15)
+    let maxStep = roaming || motion.isFetching ? 0.15 : 0.25
+    let delta = min(max(0, now - lastTick), maxStep)
     lastTick = now
     defer { scheduleMotion() }
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -369,21 +464,27 @@ final class CatDesktopController: NSObject, ObservableObject {
       if drag.isAligning { moveDraggedCat(to: NSEvent.mouseLocation, panel: panel, at: now) }
       if displayedCat != nil {
         let frame = reduceMotion ? 0 : Int(max(0, now - drag.startedAt) * 7) % 4
-        updateSprite(CatDesktopSprite(pose: .carried, frame: frame, facingRight: facingRight))
+        updateSprite(CatDesktopSprite(pose: .carried, frame: frame, facingRight: drag.facingRight))
       }
       return
     }
-    if let started = pettingStartedAt {
-      let elapsed = now - started
-      if elapsed < 1.05 {
-        let frame = reduceMotion ? 0 : min(3, Int(elapsed * 4))
-        updateSprite(CatDesktopSprite(pose: .petted, frame: frame, facingRight: facingRight))
+    if let bowl {
+      if let reaction = bowl.sprite(
+        for: displayedCat?.id, at: now, reduceMotion: reduceMotion, facingRight: facingRight
+      ) {
+        updateSprite(reaction)
         return
       }
-      pettingStartedAt = nil
+      self.bowl = nil
+    }
+    if let reaction = petting.sprite(
+      for: displayedCat?.id, at: now, reduceMotion: reduceMotion, facingRight: facingRight
+    ) {
+      updateSprite(reaction)
+      return
     }
     let origin = panel.frame.origin
-    guard roaming || motion.isFetching, !reduceMotion, displayedCat != nil,
+    guard !reduceMotion, displayedCat != nil,
       let screen = panel.screen?.visibleFrame ?? screenFrame(for: panel.frame)
     else {
       if motion.isFetching { motion.reset() }
@@ -520,26 +621,23 @@ private struct CatDesktopView: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel(cat?.name ?? "고양이 상자")
-      .accessibilityHint(cat == nil ? "클릭해서 고양이 수집을 엽니다." : "클릭해서 쓰다듬고, 드래그해서 옮깁니다.")
+      .accessibilityHint(cat == nil ? "클릭하면 \(AppIdentity.displayName) 홈이 열립니다." : "클릭해서 쓰다듬고, 드래그해서 옮깁니다.")
       .onHover { hovering = $0 }
       .contextMenu {
         if cat != nil {
+          Button("밥 주기") { controller.showBowl(.food) }
+          Button("물 주기") { controller.showBowl(.water) }
           Button("공 던져주기") { controller.throwBall() }
             .disabled(reduceMotion)
         }
-        Button("고양이 수집 열기") { controller.openHome() }
+        Button("\(AppIdentity.displayName) 열기") { controller.openHome() }
         Menu("크기") {
-          ForEach([(96, "작게"), (128, "중간"), (160, "크게")], id: \.0) { size, title in
-            Button {
-              controller.setSize(CGFloat(size))
-            } label: {
-              if Int(controller.size) == size {
-                Label(title, systemImage: "checkmark")
-              } else {
-                Text(title)
-              }
+          Picker("크기", selection: Binding(get: { controller.desktopSize }, set: { controller.setSize($0) })) {
+            ForEach(CatDesktopSize.allCases, id: \.self) { size in
+              Text(size.title).tag(size)
             }
           }
+          .pickerStyle(.inline)
         }
         Toggle("혼자 돌아다니기", isOn: Binding(get: { controller.roaming }, set: { controller.setRoaming($0) }))
         Toggle("저전력 모드", isOn: Binding(get: { controller.lowPower }, set: { controller.setLowPower($0) }))
@@ -551,6 +649,7 @@ private struct CatDesktopView: View {
   }
 
   private var caption: String? {
+    if controller.sprite.isPurring { return "그르릉…" }
     if hovering, let cat = controller.displayedCat { return cat.name }
     return controller.activityText
   }

@@ -4,6 +4,66 @@ import Testing
 @testable import CodexUsageMenuBar
 
 struct CatDesktopMotionTests {
+  @Test func aMealAnimatesOnlyForTheFedCatAndEndsOnItsOwn() {
+    let cat = UUID()
+    let meal = CatDesktopBowl(contents: .food, catID: cat, startedAt: 10)
+
+    #expect(meal.sprite(for: cat, at: 10, reduceMotion: false, facingRight: false)?.pose == .eating)
+    #expect(meal.sprite(for: cat, at: 10.1, reduceMotion: false, facingRight: false)?.frame == 0)
+    #expect(meal.sprite(for: cat, at: 10.3, reduceMotion: false, facingRight: true)?.frame == 1)
+    #expect(meal.sprite(for: cat, at: 10.5, reduceMotion: false, facingRight: true)?.frame == 2)
+    #expect(meal.sprite(for: cat, at: 10.1, reduceMotion: true, facingRight: true)?.frame == 1)
+    #expect(meal.sprite(for: UUID(), at: 10.5, reduceMotion: false, facingRight: true) == nil)
+    #expect(meal.sprite(for: cat, at: 14, reduceMotion: false, facingRight: true) == nil)
+  }
+
+  @Test func waterShowsALappingPoseAndEndsOnItsOwn() {
+    let cat = UUID()
+    let bowl = CatDesktopBowl(contents: .water, catID: cat, startedAt: 10)
+
+    let drinking = bowl.sprite(for: cat, at: 10.5, reduceMotion: false, facingRight: true)
+    #expect(drinking?.pose == .drinking)
+    #expect(drinking?.frame == 2)
+    #expect(drinking?.mirrorsArtwork == true)
+    #expect(bowl.sprite(for: cat, at: 10.5, reduceMotion: true, facingRight: true)?.frame == 1)
+    #expect(bowl.sprite(for: UUID(), at: 10.5, reduceMotion: false, facingRight: false) == nil)
+    #expect(bowl.sprite(for: cat, at: 14, reduceMotion: false, facingRight: false) == nil)
+  }
+
+  @Test func repeatedPettingPurrsThenRollsAndResetsAfterAPause() {
+    var petting = CatDesktopPetting()
+    let cat = UUID()
+    let otherCat = UUID()
+
+    petting.pet(cat, at: 10)
+    let first = petting.sprite(for: cat, at: 10, reduceMotion: false, facingRight: true)
+    #expect(first?.pose == .petted)
+    #expect(first?.isPurring == false)
+    #expect(petting.sprite(for: otherCat, at: 10, reduceMotion: false, facingRight: true) == nil)
+
+    petting.pet(cat, at: 11.5)
+    let second = petting.sprite(for: cat, at: 11.5, reduceMotion: false, facingRight: true)
+    #expect(second?.isPurring == true)
+    petting.pet(cat, at: 11.75)
+    #expect(petting.sprite(for: cat, at: 11.75, reduceMotion: false, facingRight: true)?.pose == .rolling)
+    petting.pet(cat, at: 12.3)
+    let bellyUp = petting.sprite(for: cat, at: 12.5, reduceMotion: false, facingRight: true)
+    #expect(bellyUp?.pose == .rolling)
+    #expect(bellyUp?.frame == 1)
+    #expect(bellyUp?.mirrorsArtwork == true)
+    #expect(petting.sprite(for: cat, at: 12, reduceMotion: true, facingRight: true)?.frame == 1)
+    #expect(petting.sprite(for: cat, at: 14, reduceMotion: false, facingRight: true) == nil)
+
+    var differentCat = petting
+    differentCat.pet(otherCat, at: 12.2)
+    #expect(differentCat.sprite(for: otherCat, at: 12.2, reduceMotion: false, facingRight: true)?.isPurring == false)
+
+    petting.pet(cat, at: 14.5)
+    let restarted = petting.sprite(for: cat, at: 14.5, reduceMotion: false, facingRight: true)
+    #expect(restarted?.pose == .petted)
+    #expect(restarted?.isPurring == false)
+  }
+
   @Test func wandersThroughAllActivitiesAndChasesAnIndependentlyMovingButterfly() {
     var motion = CatDesktopMotion()
     var random = SeededRandom()
@@ -34,12 +94,41 @@ struct CatDesktopMotionTests {
       }
     }
 
-    #expect(visited == [.idle, .walking, .grooming, .rolling, .chasing])
+    #expect(visited == [.idle, .walking, .earFlick, .grooming, .stretching, .rolling, .chasing, .dozing])
     #expect(movedSafely)
     #expect(butterflyStayedInBounds)
     #expect(butterflyFlew)
     #expect(!threwBall)
     #expect(origin != start)
+  }
+
+  @Test func aCatThatDoesNotRoamStillCyclesThroughStationaryPoses() {
+    var motion = CatDesktopMotion()
+    var random = SeededRandom()
+    let origin = CGPoint(x: 300, y: 200)
+    let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
+    motion.reset(delay: 0, roaming: false)
+    var poses: Set<CatDesktopPose> = []
+    var animationFrames: [CatDesktopPose: Set<Int>] = [:]
+    var stayedInPlace = true
+
+    for _ in 0..<500 {
+      let frame = motion.advance(by: 0.08, from: origin, within: bounds, using: &random)
+      poses.insert(frame.pose)
+      animationFrames[frame.pose, default: []].insert(frame.animationFrame)
+      stayedInPlace = stayedInPlace && frame.origin == origin && frame.butterfly == nil && frame.ball == nil
+    }
+
+    #expect(poses == [.idle, .earFlick, .stretching, .dozing])
+    #expect(animationFrames[.earFlick] == [0, 1, 2, 3])
+    #expect(animationFrames[.stretching] == [0, 1, 2, 3])
+    #expect((animationFrames[.dozing]?.count ?? 0) >= 4)
+    #expect(stayedInPlace)
+
+    motion.reset(delay: 0, roaming: true)
+    let firstStep = motion.advance(by: 0.08, from: origin, within: bounds, using: &random)
+    #expect(firstStep.pose == .walking)
+    #expect(firstStep.origin != origin)
   }
 
   @Test func resettingAChaseClearsTheButterflyAndPausesAtTheNewOrigin() throws {
@@ -94,7 +183,7 @@ struct CatDesktopMotionTests {
     var highestBounce: CGFloat = 0
     var reachedBall = false
 
-    motion.throwBall(from: origin, within: bounds)
+    motion.throwBall(from: origin, within: bounds, using: &random)
     let first = motion.advance(by: 0, from: origin, within: bounds, using: &random)
     let firstBall = try #require(first.ball)
     #expect(first.pose == .chasing)
@@ -122,11 +211,29 @@ struct CatDesktopMotionTests {
     #expect(motion.advance(by: 0, from: origin, within: bounds, using: &random).ball == nil)
   }
 
+  @Test func ballCanGoEitherWayWhenBothSidesHaveSpace() throws {
+    var motion = CatDesktopMotion()
+    var random = SeededRandom()
+    let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
+    let origin = CGPoint(x: 600, y: 300)
+    var directions: Set<Bool> = []
+
+    for _ in 0..<32 {
+      motion.throwBall(from: origin, within: bounds, using: &random)
+      let frame = motion.advance(by: 0, from: origin, within: bounds, using: &random)
+      let ball = try #require(frame.ball)
+      #expect(frame.facingRight == (ball.position.x > origin.x))
+      directions.insert(frame.facingRight)
+    }
+
+    #expect(directions == [false, true])
+  }
+
   @Test func resettingABallThrowClearsItOnTheNextFrame() {
     var motion = CatDesktopMotion()
     var random = SeededRandom()
     let bounds = CGRect(x: 100, y: 40, width: 0, height: 0)
-    motion.throwBall(from: bounds.origin, within: bounds)
+    motion.throwBall(from: bounds.origin, within: bounds, using: &random)
     let frame = motion.advance(by: 0.2, from: bounds.origin, within: bounds, using: &random)
     #expect(frame.ball?.position == bounds.origin)
     #expect(frame.origin == bounds.origin)

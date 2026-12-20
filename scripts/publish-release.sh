@@ -15,7 +15,7 @@ expected_digest="$3"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Expected the verified candidate's commit SHA."
 
 cd "$candidate_dir"
-image=UsageBar.dmg
+image=WorkshopCat.dmg
 checksum="$image.sha256"
 for asset in "$image" "$checksum"; do
   [[ -f "$asset" && ! -L "$asset" ]] || fail "Missing regular candidate asset: $asset"

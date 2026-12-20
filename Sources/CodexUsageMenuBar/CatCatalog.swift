@@ -37,6 +37,7 @@ enum CatPattern: Sendable {
 
 enum CatFantasy: Sendable {
   case moon, ghost, cloud, mushroom, ember, frost, aurora, constellation
+  case clockwork, angler, origami
 }
 
 struct CatCoat: Sendable {
@@ -117,7 +118,14 @@ struct CatKind: Identifiable, Sendable {
 
 enum CatCatalog {
   static let groups = ["생활 고양이", "실제 품종", "판타지"]
-  static let all: [CatKind] = everyday + breeds + fantasy
+  static let encounterPools: [(rarity: CatRarity, weight: Int, kinds: [CatKind])] = [
+    (.common, 550, everyday),
+    (.uncommon, 360, breeds),
+    (.rare, 80, fantasy.filter { $0.rarity == .rare }),
+    (.special, 9, fantasy.filter { $0.rarity == .special }),
+    (.special, 1, veryRareSpecials),
+  ]
+  static let all: [CatKind] = encounterPools.flatMap(\.kinds)
   private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
 
   static func kind(_ id: String) -> CatKind? { byID[id] }
@@ -327,6 +335,27 @@ enum CatCatalog {
       [
         .init("남빛 밤하늘", 0x545184, 0xEBCE91, .spots, eyes: 0xFFD979),
         .init("보랏빛 밤하늘", 0x775492, 0xD7B6E6, .spots, eyes: 0x9EE6F2),
+      ]),
+  ]
+
+  private static let veryRareSpecials: [CatKind] = [
+    makeFantasy(
+      "clockwork", "태엽 고양이", "Clockwork Cat", .special, .clockwork, [.round, .shortLegs, .tailless],
+      [
+        .init("구리 태엽", 0xB57758, 0xEBCD80, eyes: 0xFBE092),
+        .init("녹청 태엽", 0x5C9188, 0xD6B177, eyes: 0xF7CE7D),
+      ]),
+    makeFantasy(
+      "angler", "심해 초롱 고양이", "Deep-Sea Lantern Cat", .special, .angler, [.slender, .tufted, .tailless],
+      [
+        .init("푸른 심해", 0x3C6D80, 0x7FE5D2, .spots, eyes: 0xC7FFD8),
+        .init("보랏빛 심해", 0x5D5984, 0xA9E9CC, .spots, eyes: 0xDAFFE8),
+      ]),
+    makeFantasy(
+      "origami", "종이접기 고양이", "Origami Cat", .special, .origami, [.slender, .tailless],
+      [
+        .init("상아색 색종이", 0xEEE2BA, 0x9B7BAF, eyes: 0x675779),
+        .init("연보라 색종이", 0xC9B8E8, 0x796EB0, eyes: 0x4B4178),
       ]),
   ]
 }

@@ -7,12 +7,15 @@ let claudeUsageEnabledPreferenceKey = "claudeUsageEnabled"
 @MainActor
 final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
   @Published private(set) var snapshot: ClaudeUsageSnapshot?
+  @Published private(set) var enabled = false
   @Published private(set) var lastReceivedAt: Date?
   @Published private var connectionCheckStartedAt: Date?
+  @Published private(set) var fetchError: String?
 
-  private var statusItem: NSStatusItem?
   private var refreshTimer: AnyCancellable?
-  private let popover = NSPopover()
+  private var fetchTask: Task<Void, Never>?
+  private var lastFetchAttempt: Date?
+  private static let fetchInterval: TimeInterval = 300
 
   var connectionCheck: ClaudeUsageConnectionCheck {
     ClaudeUsageConnectionCheck(startedAt: connectionCheckStartedAt, snapshot: snapshot)
@@ -20,6 +23,7 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
 
   func checkConnection() {
     if connectionCheck != .awaitingCapture { connectionCheckStartedAt = .now }
+    lastFetchAttempt = nil
     refresh()
   }
 
@@ -28,28 +32,30 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
   }
 
   func setEnabled(_ enabled: Bool) {
-    if enabled, statusItem == nil {
-      let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-      item.autosaveName = "ClaudeUsageMenuBarStatusItem"
-      item.button?.target = self
-      item.button?.action = #selector(togglePopover)
-      statusItem = item
+    self.enabled = enabled
+    if enabled, refreshTimer == nil {
       refresh()
       refreshTimer = Timer.publish(every: 15, on: .main, in: .common)
         .autoconnect()
         .sink { [weak self] _ in self?.refresh() }
-    } else if !enabled, let statusItem {
+    } else if !enabled {
       resetConnectionCheck()
-      popover.performClose(nil)
-      popover.contentViewController = nil
       refreshTimer = nil
-      NSStatusBar.system.removeStatusItem(statusItem)
-      self.statusItem = nil
+      fetchTask?.cancel()
+      fetchTask = nil
+      lastFetchAttempt = nil
+      fetchError = nil
+      snapshot = nil
     }
   }
 
   func refresh() {
-    guard let button = statusItem?.button else { return }
+    guard enabled else { return }
+    applyCache()
+    fetchIfDue()
+  }
+
+  private func applyCache() {
     let capture = ClaudeUsageSnapshot.readLastCapture()
     let latest = capture?.active(at: .now)
     if snapshot != latest {
@@ -58,38 +64,31 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     if lastReceivedAt != capture?.receivedAt {
       lastReceivedAt = capture?.receivedAt
     }
-
-    if let window = latest?.sevenDay ?? latest?.fiveHour {
-      let period = latest?.sevenDay == nil ? "5시간" : "주간"
-      button.title = "Claude \(window.remainingPercentage)%"
-      button.toolTip = "Claude \(period) 잔여율 \(window.remainingPercentage)%"
-    } else {
-      button.title = "Claude —"
-      button.toolTip = "Claude 사용량 대기 중"
-    }
-    button.setAccessibilityLabel(button.toolTip)
   }
 
-  @objc private func togglePopover() {
-    if popover.isShown {
-      popover.performClose(nil)
-      return
+  private func fetchIfDue() {
+    guard fetchTask == nil else { return }
+    let now = Date.now
+    if let lastFetchAttempt, now.timeIntervalSince(lastFetchAttempt) < Self.fetchInterval { return }
+    lastFetchAttempt = now
+    fetchTask = Task {
+      guard !Task.isCancelled else { return }
+      do {
+        let fetched = try await ClaudeOAuthUsage.fetch()
+        guard !Task.isCancelled else { return }
+        try ClaudeUsageSnapshot.store(fetched)
+        fetchError = nil
+      } catch {
+        guard !Task.isCancelled else { return }
+        fetchError = ClaudeOAuthUsage.message(for: error)
+      }
+      fetchTask = nil
+      applyCache()
     }
-    guard let button = statusItem?.button else { return }
-
-    refresh()
-    popover.behavior = .transient
-    popover.delegate = self
-    popover.contentViewController = NSHostingController(rootView: ClaudeUsagePopover(menu: self))
-    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-  }
-
-  func popoverDidClose(_ notification: Notification) {
-    popover.contentViewController = nil
   }
 }
 
-private struct ClaudeUsagePopover: View {
+struct ClaudeUsagePopover: View {
   @ObservedObject var menu: ClaudeUsageMenu
   @State private var copiedCommand = false
 
@@ -113,6 +112,12 @@ private struct ClaudeUsagePopover: View {
           .foregroundStyle(.secondary)
       }
 
+      if let fetchError = menu.fetchError {
+        Text(fetchError)
+          .font(.caption)
+          .foregroundStyle(.orange)
+      }
+
       HStack {
         if let executable = Bundle.main.executableURL {
           Button(copiedCommand ? "복사됨" : "상태줄 명령 복사") {
@@ -133,8 +138,7 @@ private struct ClaudeUsagePopover: View {
       )
       .font(.caption)
     }
-    .padding(16)
-    .frame(width: 320, alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func usageRow(_ title: String, window: ClaudeUsageSnapshot.Window) -> some View {

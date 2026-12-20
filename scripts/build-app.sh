@@ -3,7 +3,7 @@ set -euo pipefail
 
 script_directory="${0:A:h}"
 project_directory="${script_directory:h}"
-app_directory="${project_directory}/dist/CodexUsageMenuBar.app"
+app_directory="${project_directory}/dist/작업실 고양이.app"
 architecture=native
 version=""
 build_number=""

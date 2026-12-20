@@ -20,10 +20,12 @@ struct UsageAnalyticsResult: Sendable {
 
 // Reads only local usage metadata; conversation content is never retained or exported.
 enum UsageAnalyticsLoader {
-  static func load() async throws -> UsageAnalyticsResult {
-    try await Task.detached(priority: .utility) {
-      try load(directory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex"))
-    }.value
+  static func load(
+    home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) async throws -> UsageAnalyticsResult {
+    let directory = configuredCodexHome(environment) ?? home.appending(path: ".codex")
+    return try await Task.detached(priority: .utility) { try load(directory: directory) }.value
   }
 
   static func load(directory: URL, now: Date = Date()) throws -> UsageAnalyticsResult {
@@ -34,11 +36,16 @@ enum UsageAnalyticsLoader {
     ["sessions", "archived_sessions"].map { directory.appendingPathComponent($0) }
   }
 
+  private static func configuredCodexHome(_ environment: [String: String]) -> URL? {
+    guard let path = environment["CODEX_HOME"], !path.isEmpty else { return nil }
+    return URL(fileURLWithPath: path)
+  }
+
   private static let collectionCache = CollectionUsageCache()
 
   static func loadForCats(extra: [URL], since: Date, now: Date) async -> CatUsageBatch {
     let home = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".codex")
-    let configured = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+    let configured = configuredCodexHome(ProcessInfo.processInfo.environment)
     let locations = Array(Set(sessionRoots(home) + (configured.map(sessionRoots) ?? []) + extra))
     return await loadForCats(roots: locations, since: since, now: now)
   }

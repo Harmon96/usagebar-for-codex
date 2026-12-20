@@ -72,13 +72,13 @@ struct CatCollectionTests {
     var previous = CatCollectionState()
     previous.enable(at: now.addingTimeInterval(-100), includeClaude: false)
     previous.enabled = false
-    previous.coins = 19
+    previous.progress = 19
     try backup.save(previous)
     try Data().write(to: path)
     let restored = CatCollectionStore(directory: folder)
     restored.startOnFirstLaunch(at: now)
     #expect(restored.error == nil)
-    #expect(restored.state.coins == 19)
+    #expect(restored.state.progress == 19)
     #expect(!restored.enabled)
 
     let orphaned = folder.appending(path: "Orphaned")
@@ -135,29 +135,29 @@ struct CatCollectionTests {
 
     let first = CatCollectionStore(directory: folder)
     await first.apply(batch(1_200_000, 0), now: date)
-    #expect(first.state.coins == 0)
     #expect(first.state.progress == 100_000)
 
     let next = CatCollectionStore(directory: folder)
     let tomorrow = date.addingTimeInterval(86_400)
     await next.apply(batch(2_100_000, 100_000), now: tomorrow)
     await next.apply(batch(2_100_000, 100_000), now: tomorrow)
-    #expect(next.state.coins == 1)
+    #expect(next.state.phase == .kitten)
+    #expect(next.state.progress == 600_000)
     #expect(next.state.daily.last?.tokens == 1_000_000)
     #expect(next.state.daily.last?.costUSD == nil)
 
     next.setEnabled(false)
     await next.apply(batch(3_100_000, 100_000), now: tomorrow.addingTimeInterval(15))
-    #expect(next.state.coins == 1)
+    #expect(next.state.progress == 600_000)
     let resumed = tomorrow.addingTimeInterval(30)
     var paused = try disk.load()
     paused.enable(at: resumed, includeClaude: false)
     try disk.save(paused)
     let afterPause = CatCollectionStore(directory: folder)
     await afterPause.apply(batch(3_100_000, 100_000), now: resumed)
-    #expect(afterPause.state.coins == 1)
+    #expect(afterPause.state.progress == 600_000)
     await afterPause.apply(batch(4_100_000, 100_000), now: resumed.addingTimeInterval(60))
-    #expect(afterPause.state.coins == 2)
+    #expect(afterPause.state.progress == 1_600_000)
     #expect(afterPause.state.daily.last?.tokens == 2_000_000)
   }
 
@@ -165,12 +165,10 @@ struct CatCollectionTests {
     var state = CatCollectionState()
     var random = SystemRandomNumberGenerator()
     let now = Date()
-    state.nextBox = .rare
     state.grow(500_000, at: now, using: &random)
 
     let discovered = try #require(state.active)
-    let kind = try #require(CatCatalog.kind(discovered.kindID))
-    #expect(kind.rarity == .rare || kind.rarity == .special)
+    #expect(CatCatalog.kind(discovered.kindID) != nil)
     #expect(state.phase == .kitten)
     #expect(state.pets.count == 1)
 
@@ -179,11 +177,34 @@ struct CatCollectionTests {
     #expect(state.progress == 250_000)
     #expect(state.pets.first?.settledAt == now)
     #expect(state.activeID == nil)
-    #expect(CatCatalog.all.count == 102)
-    #expect(Set(CatCatalog.all.map(\.id)).count == 102)
+    #expect(CatCatalog.all.count == 105)
+    #expect(Set(CatCatalog.all.map(\.id)).count == 105)
   }
 
-  @Test func repeatedUsageAndLimitSnapshotsCreditOnce() async throws {
+  @Test func veryRareCatsKeepTheirOwnWeightAfterOtherSpecialCatsAreDiscovered() throws {
+    let pools = CatCatalog.encounterPools
+    let rareIDs: Set<String> = ["fantasy-clockwork", "fantasy-angler", "fantasy-origami"]
+    let specialPools = pools.filter { $0.rarity == .special }
+    #expect(pools.map(\.weight) == [550, 360, 80, 9, 1])
+    #expect(Set(try #require(specialPools.last).kinds.map(\.id)) == rareIDs)
+
+    let now = Date()
+    var state = CatCollectionState()
+    var regularSpecialRoll = FixedEncounterRandom(value: UInt64.max - UInt64.max / 700)
+    for _ in 0..<3 {
+      state.grow(7_500_000, at: now, using: &regularSpecialRoll)
+    }
+    #expect(state.phase == .box)
+    #expect(Set(state.pets.map(\.kindID)) == ["fantasy-aurora", "fantasy-constellation"])
+
+    var veryRareRoll = FixedEncounterRandom(value: .max)
+    for _ in 0..<3 {
+      state.grow(7_500_000, at: now, using: &veryRareRoll)
+    }
+    #expect(Set(state.pets.suffix(3).map(\.kindID)) == rareIDs)
+  }
+
+  @Test func repeatedUsageCreditsGrowthAndDailyTotalsOnce() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -198,24 +219,13 @@ struct CatCollectionTests {
       ], status: nil)
     await store.apply([.codex: batch], now: now)
     await store.apply([.codex: batch], now: now)
-    #expect(store.state.coins == 1)
     #expect(store.state.progress == 750_000)
     #expect(store.state.daily.first?.tokens == 1_250_000)
     #expect(store.state.daily.first?.recordedCostUSD == 0.25)
     #expect(store.state.daily.first?.estimatedCostUSD == 1)
 
-    let outOfRange = Date(timeIntervalSince1970: TimeInterval(Int64.max))
-    store.observeLimit(.codex, minutes: 300, used: 100, resetsAt: outOfRange, receivedAt: now)
-    #expect(store.state.inventory[CatItem.treat.rawValue, default: 0] == 0)
-
-    let reset = now.addingTimeInterval(3_600)
-    store.observeLimit(.codex, minutes: 300, used: 100, resetsAt: reset, receivedAt: now)
-    store.observeLimit(.codex, minutes: 300, used: 100, resetsAt: reset, receivedAt: now)
-    store.observeLimit(.codex, minutes: 10080, used: 100, resetsAt: reset, receivedAt: now)
-    #expect(store.state.inventory[CatItem.treat.rawValue] == 4)
     let reloaded = CatCollectionStore(directory: folder)
     await reloaded.apply([.codex: batch], now: now)
-    #expect(reloaded.state.coins == 1)
     #expect(reloaded.state.progress == 750_000)
     let reopened = try CatDatabase(url: path, create: false)
     #expect(try reopened.load().daily.first?.estimatedTokens == 250_000)
@@ -248,24 +258,18 @@ struct CatCollectionTests {
     #expect(try backup.credit(id: "event", total: 950) == 50)
   }
 
-  @Test func shopFeedsCurrentCatAndRestoreKeepsNameAndPin() async throws {
+  @Test func restoreKeepsGrowthNameAndPin() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let now = Date()
     let store = try seededStore(in: folder, at: now)
     let batches: [CatProvider: CatUsageBatch] = [
-      .codex: .init(samples: [.init(id: "large-turn", date: now, tokens: 8_000_000)], status: nil)
+      .codex: .init(samples: [.init(id: "large-turn", date: now, tokens: 9_000_000)], status: nil)
     ]
     await store.apply(batches, now: now)
     let current = try #require(store.state.active)
     #expect(store.state.pets.count == 2)
-    #expect(store.state.coins == 8)
-
-    store.buy(.treat, count: 2)
-    #expect(store.state.coins == 4)
-    store.use(.treat, count: 2)
-    #expect(store.state.inventory[CatItem.treat.rawValue] == 0)
     #expect(store.state.progress == 1_000_000)
     store.setDifficulty(50)
     #expect(store.state.progress == 500_000)
@@ -281,27 +285,25 @@ struct CatCollectionTests {
     #expect(store.error == nil)
     #expect(store.displayedCat?.name == "우유")
     #expect(store.state.pinnedID == current.id)
-    #expect(store.state.coins == 4)
+    #expect(store.state.progress == 500_000)
   }
 
-  @Test func staleStoreCannotSpendTheSameTreatTwice() async throws {
+  @Test func twoStoresCannotCreditTheSameUsageTwice() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let now = Date()
     let store = try seededStore(in: folder, at: now)
-    await store.apply(
-      [.codex: .init(samples: [.init(id: "turn", date: now, tokens: 2_000_000)], status: nil)], now: now)
-    store.buy(.treat, count: 1)
     let second = CatCollectionStore(directory: folder)
-    store.use(.treat, count: 1)
-    second.use(.treat, count: 1)
-    #expect(second.state.phase == .adult)
-    #expect(second.state.progress == 0)
-    #expect(second.state.inventory[CatItem.treat.rawValue] == 0)
+    let batch = CatUsageBatch(samples: [.init(id: "turn", date: now, tokens: 2_000_000)], status: nil)
+    await store.apply([.codex: batch], now: now)
+    await second.apply([.codex: batch], now: now)
+    #expect(second.state.phase == .kitten)
+    #expect(second.state.progress == 1_500_000)
+    #expect(second.state.daily.first?.tokens == 2_000_000)
   }
 
-  @Test func retiredAdultRemainsAdultAfterReopeningTheCollection() async throws {
+  @Test func settledAdultRemainsPinnedAfterReopeningTheCollection() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -312,12 +314,12 @@ struct CatCollectionTests {
     let cat = try #require(store.state.active)
     #expect(store.state.phase == .adult)
     store.pin(cat.id)
-    store.buy(.normalBox, count: 1)
-    store.use(.normalBox, count: 1)
+    await store.apply(
+      [.codex: .init(samples: [.init(id: "turn", date: now, tokens: 7_500_000)], status: nil)], now: now)
     let reopened = CatCollectionStore(directory: folder)
     #expect(reopened.state.phase == .box)
     #expect(reopened.displayedCat?.id == cat.id)
-    #expect(reopened.displayedCat?.settledAt == nil)
+    #expect(reopened.displayedCat?.settledAt == now)
     #expect(reopened.displayedCatIsAdult)
   }
 
@@ -346,5 +348,11 @@ struct CatCollectionTests {
     state.providerStart[CatProvider.codex.rawValue] = date
     try disk.save(state)
     return CatCollectionStore(directory: folder)
+  }
+
+  private struct FixedEncounterRandom: RandomNumberGenerator {
+    let value: UInt64
+
+    mutating func next() -> UInt64 { value }
   }
 }

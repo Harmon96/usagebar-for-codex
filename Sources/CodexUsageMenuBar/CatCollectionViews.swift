@@ -15,8 +15,6 @@ private enum CatTab: String, CaseIterable {
   case home = "홈"
   case usage = "사용량"
   case collection = "도감"
-  case bag = "가방"
-  case shop = "상점"
   case settings = "설정"
 
   var icon: String {
@@ -24,8 +22,6 @@ private enum CatTab: String, CaseIterable {
     case .home: "house"
     case .usage: "chart.bar"
     case .collection: "books.vertical"
-    case .bag: "bag"
-    case .shop: "basket"
     case .settings: "gearshape"
     }
   }
@@ -93,7 +89,7 @@ struct CatCollectionShell: View {
 
   private var header: some View {
     HStack(spacing: 7) {
-      Label("고양이 수집", systemImage: "pawprint.fill")
+      Label(AppIdentity.displayName, systemImage: "pawprint.fill")
         .font(.system(size: 15, weight: .semibold, design: .rounded))
       Spacer()
       Button(action: onOpenSetup) {
@@ -102,11 +98,6 @@ struct CatCollectionShell: View {
       .buttonStyle(.borderless)
       .accessibilityLabel("도구 연결 안내")
       .help("도구 연결 안내")
-      Label(store.state.coins.formatted(), systemImage: "circle.hexagongrid.fill")
-        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-        .foregroundStyle(.secondary)
-        .accessibilityLabel("보유 코인")
-        .accessibilityValue(store.state.coins.formatted())
       Button {
         store.refresh(force: true)
       } label: {
@@ -159,8 +150,6 @@ struct CatCollectionShell: View {
         store: store, onOpenCollection: { tab = .collection }, onOpenSetup: onOpenSetup,
         onOpenSettings: { tab = .settings })
     case .usage, .collection: EmptyView()
-    case .bag: CatBagView(store: store, onOpenShop: { tab = .shop })
-    case .shop: CatShopView(store: store)
     case .settings: CatSettingsView(store: store, onToggleDesktop: onToggleDesktop)
     }
   }
@@ -630,166 +619,6 @@ private struct CatPetNameEditor: View {
   }
 }
 
-extension CatItem {
-  fileprivate var detail: String {
-    switch self {
-    case .treat: "성장에 500,000 토큰을 더합니다."
-    case .toy: "돌보는 고양이의 성격을 다시 뽑습니다."
-    case .charm: "반짝이는 외형의 등장 확률을 3%로 올립니다."
-    case .normalBox: "일반 등급 이상인 고양이를 만납니다."
-    case .uncommonBox: "고급 등급 이상인 고양이를 만납니다."
-    case .rareBox: "희귀 등급 이상인 고양이를 만납니다."
-    }
-  }
-
-  fileprivate var symbol: String {
-    switch self {
-    case .treat: "fish"
-    case .toy: "tennisball"
-    case .charm: "sparkles"
-    case .normalBox, .uncommonBox, .rareBox: "shippingbox"
-    }
-  }
-
-  fileprivate var isBox: Bool { self == .normalBox || self == .uncommonBox || self == .rareBox }
-}
-
-@MainActor
-private struct CatShopView: View {
-  @ObservedObject var store: CatCollectionStore
-  @State private var amount = 1
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text("100만 토큰당 1코인").font(.caption).foregroundStyle(.secondary)
-        Spacer()
-        Stepper("수량 \(amount)", value: $amount, in: 1...99)
-          .fixedSize()
-          .controlSize(.small)
-      }
-      ForEach(CatItem.allCases) { item in
-        let count = item == .charm ? 1 : amount
-        let price = item.price(percent: store.state.prices) * Int64(count)
-        CatCard {
-          Label(item.title, systemImage: item.symbol).font(.subheadline.bold())
-          Text(item.detail).font(.caption).foregroundStyle(.secondary)
-          HStack {
-            Text("\(price.formatted())코인")
-              .font(.system(.caption, design: .monospaced))
-            Spacer()
-            if item == .charm, store.state.shinyCharm || (store.state.inventory[item.rawValue] ?? 0) > 0 {
-              Text("보유 중").font(.caption).foregroundStyle(.secondary)
-            } else {
-              Button(count == 1 ? "구매" : "\(count)개 구매") { store.buy(item, count: count) }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(store.state.coins < price)
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@MainActor
-private struct CatBagView: View {
-  @ObservedObject var store: CatCollectionStore
-  let onOpenShop: () -> Void
-  @State private var amount = 1
-  @State private var replacingBox: CatItem?
-
-  private var items: [CatItem] { CatItem.allCases.filter { store.state.inventory[$0.rawValue, default: 0] > 0 } }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      if items.isEmpty {
-        CatCard {
-          Text("가방이 비어 있습니다.").font(.subheadline)
-          Button("상점 열기", action: onOpenShop).buttonStyle(.bordered)
-        }
-      }
-      ForEach(items) { item in
-        CatCard {
-          HStack {
-            Label(item.title, systemImage: item.symbol).font(.subheadline.bold())
-            Spacer()
-            Text("\(store.state.inventory[item.rawValue, default: 0])개")
-              .font(.caption)
-              .monospacedDigit()
-              .foregroundStyle(.secondary)
-          }
-          if item == .treat {
-            treats
-          } else {
-            Text(item.detail).font(.caption).foregroundStyle(.secondary)
-            if replacingBox == item {
-              Text("현재 성장은 종료됩니다. 만난 고양이는 도감에 남습니다.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              HStack {
-                Button("취소") { replacingBox = nil }
-                Spacer()
-                Button("상자 바꾸기") {
-                  store.use(item, count: 1)
-                  replacingBox = nil
-                }
-                .buttonStyle(.borderedProminent)
-              }
-              .controlSize(.small)
-            } else {
-              Button("사용") {
-                if item.isBox {
-                  replacingBox = item
-                } else {
-                  store.use(item, count: 1)
-                }
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
-              .disabled(item == .toy && store.state.activeID == nil)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  private var limit: Int {
-    guard store.state.phase != .box else { return 0 }
-    let adult = store.state.phase == .kitten ? store.state.target(for: .adult) : 0
-    let total = max(0, store.state.target - store.state.progress + adult)
-    return min(store.state.inventory[CatItem.treat.rawValue, default: 0], Int((total + 499_999) / 500_000))
-  }
-
-  @ViewBuilder
-  private var treats: some View {
-    if limit == 0 {
-      Text("고양이를 만난 뒤 간식을 줄 수 있습니다.").font(.caption).foregroundStyle(.secondary)
-    } else {
-      let count = min(amount, limit)
-      Stepper("수량 \(count)", value: Binding(get: { count }, set: { amount = $0 }), in: 1...limit)
-        .controlSize(.small)
-      Text(preview(count: count)).font(.caption).foregroundStyle(.secondary)
-      Button("\(count)개 먹이기") { store.use(.treat, count: count) }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-    }
-  }
-
-  private func preview(count: Int) -> String {
-    let progress = store.state.progress + Int64(count) * 500_000
-    let target = store.state.target
-    guard progress >= target else { return "사용 후 \(progress.formatted()) / \(target.formatted())" }
-    let adult = store.state.target(for: .adult)
-    if store.state.phase == .kitten, progress - target < adult {
-      return "성묘로 성장 · \((progress - target).formatted()) / \(adult.formatted())"
-    }
-    return "정착하고 새 상자가 시작됩니다."
-  }
-}
-
 @MainActor
 private struct CatSettingsView: View {
   @ObservedObject var store: CatCollectionStore
@@ -811,9 +640,6 @@ private struct CatSettingsView: View {
           Text("빠르게").tag(50)
           Text("보통").tag(100)
           Text("느리게").tag(200)
-        }
-        Picker("상점 가격", selection: Binding(get: { store.state.prices }, set: { store.setPrices($0) })) {
-          ForEach([50, 100, 200], id: \.self) { Text("\($0)%").tag($0) }
         }
         Button(desktopVisible ? "바탕화면 고양이 숨기기" : "바탕화면 고양이 표시", action: onToggleDesktop)
           .buttonStyle(.bordered)
@@ -898,7 +724,7 @@ private struct CatSettingsView: View {
   private func exportSave() {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "sqlite") ?? .data]
-    panel.nameFieldStringValue = "UsageBar-Cats.sqlite"
+    panel.nameFieldStringValue = "\(AppIdentity.displayName) 백업.sqlite"
     panel.begin { result in
       if result == .OK, let url = panel.url { store.export(to: url) }
     }

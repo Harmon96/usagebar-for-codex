@@ -193,6 +193,22 @@ final class CatDatabase {
     return snapshot
   }
 
+  func upgradeLegacyStateIfNeeded(_ state: CatCollectionState) throws -> CatCollectionState {
+    guard state.version == 1 else { return state }
+    var updated = state
+    try transaction {
+      guard let current = try currentState() else { throw CatSaveError.invalidSave }
+      updated = current
+      if updated.version == 1 {
+        updated.version = 2
+        try save(updated)
+        // These used to track one-time rewards. Provider usage history has its own keys.
+        try execute("DELETE FROM credits WHERE id GLOB 'limit:*'")
+      }
+    }
+    return updated
+  }
+
   func save(_ state: CatCollectionState) throws {
     let query = try statement("INSERT INTO state VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload")
     defer { sqlite3_finalize(query) }

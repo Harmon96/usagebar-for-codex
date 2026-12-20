@@ -84,17 +84,24 @@ mkdir "$mount_point"
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_point" -quiet "$image"
 mounted=true
 
-app="$mount_point/UsageBar.app"
+app="$mount_point/작업실 고양이.app"
 plist="$app/Contents/Info.plist"
 executable="$app/Contents/MacOS/CodexUsageMenuBar"
 [[ "$(readlink "$mount_point/Applications")" == /Applications ]] || fail "The disk image is missing the Applications link."
-[[ -d "$app" && ! -L "$app" && -x "$executable" && ! -L "$executable" ]] || fail "The disk image is missing the UsageBar executable."
+layout="$mount_point/.DS_Store"
+background="$mount_point/.background/installer.tiff"
+[[ -f "$layout" && ! -L "$layout" && -f "$background" && ! -L "$background" && -s "$background" ]] ||
+  fail "The disk image is missing the Finder installer layout or background."
+/usr/bin/python3 "${0:A:h}/finder-layout.py" --check "$layout" "${app:t}"
+[[ -d "$app" && ! -L "$app" && -x "$executable" && ! -L "$executable" ]] || fail "The disk image is missing the 작업실 고양이 executable."
 codesign --verify --deep --strict --all-architectures "$app"
 if [[ "$mode" == --release ]]; then
   codesign --verify --strict --all-architectures -R "= $developer_id" "$app" || fail "The app lacks a valid Developer ID Application signature."
 fi
 [[ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" == app.usagebar.menubar ]] || fail "The bundle identifier is invalid."
 [[ "$(plutil -extract CFBundleExecutable raw -o - "$plist")" == CodexUsageMenuBar ]] || fail "The bundle executable name is invalid."
+[[ "$(plutil -extract CFBundleName raw -o - "$plist")" == '작업실 고양이' ]] || fail "The bundle name is invalid."
+[[ "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" == '작업실 고양이' ]] || fail "The bundle display name is invalid."
 for resource in UsageBar.icns LICENSE THIRD_PARTY_NOTICES.md; do
   [[ -s "$app/Contents/Resources/$resource" ]] || fail "Missing bundle resource: $resource"
 done

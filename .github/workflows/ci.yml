@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Published from b7be5b24 in Actions run 46621522598.
+  PREVIOUS_URL: https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.2/UsageBar.dmg
+  PREVIOUS_SHA256: ff4d0ea629b98e693c90b7ab01c05a8d49ed9982a2cd42d8c9bf006d081aa31b
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -39,25 +44,22 @@ jobs:
 
       - name: Test disk image and publication checks
         run: |
-          zsh Tests/Distribution/verify-dmg.sh dist/UsageBar-local.dmg
+          zsh Tests/Distribution/verify-dmg.sh dist/WorkshopCat-local.dmg
           bash Tests/Distribution/publish-release.sh
 
       - name: Test first install and upgrade from the public preview
-        env:
-          PREVIOUS_URL: https://github.com/Harmon96/usagebar-for-codex/releases/download/v1.0.0-preview.1/UsageBar.dmg
-          PREVIOUS_SHA256: bdd1c91bea1412580a0b40f6b81e766fe55d8e9d7b7c91230f9a7b5880b46203
         run: |
-          previous="$RUNNER_TEMP/UsageBar-preview.1.dmg"
+          previous="$RUNNER_TEMP/UsageBar-preview.2.dmg"
           curl -qfsSL --retry 3 "$PREVIOUS_URL" -o "$previous"
           printf '%s  %s\n' "$PREVIOUS_SHA256" "$previous" | shasum -a 256 -c -
-          bash Tests/Distribution/smoke-installed-app.sh dist/UsageBar-local.dmg "$previous"
+          bash Tests/Distribution/smoke-installed-app.sh dist/WorkshopCat-local.dmg "$previous"
 
       - name: Record the image tested on Apple Silicon
         id: hash
         run: |
           host_arch="$(uname -m)"
           test "$host_arch" = arm64
-          sha256="$(shasum -a 256 dist/UsageBar-local.dmg | awk '{ print $1 }')"
+          sha256="$(shasum -a 256 dist/WorkshopCat-local.dmg | awk '{ print $1 }')"
           printf 'Tested on %s, DMG SHA-256 %s\n' "$host_arch" "$sha256"
           printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
 
@@ -65,8 +67,8 @@ jobs:
         id: upload
         uses: actions/upload-artifact@v7
         with:
-          name: UsageBar-local-dmg-attempt-${{ github.run_attempt }}
-          path: dist/UsageBar-local.dmg
+          name: WorkshopCat-local-dmg-attempt-${{ github.run_attempt }}
+          path: dist/WorkshopCat-local.dmg
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -94,5 +96,12 @@ jobs:
           host_arch="$(uname -m)"
           test "$host_arch" = x86_64
           test "$(sysctl -in sysctl.proc_translated)" != 1
-          zsh ./scripts/verify-dmg.sh --local --sha256 "$EXPECTED_SHA256" candidate/UsageBar-local.dmg
+          zsh ./scripts/verify-dmg.sh --local --sha256 "$EXPECTED_SHA256" candidate/WorkshopCat-local.dmg
           printf 'Tested on native %s, DMG SHA-256 %s\n' "$host_arch" "$EXPECTED_SHA256"
+
+      - name: Test first install and preview upgrade on Intel
+        run: |
+          previous="$RUNNER_TEMP/UsageBar-preview.2.dmg"
+          curl -qfsSL --retry 3 "$PREVIOUS_URL" -o "$previous"
+          printf '%s  %s\n' "$PREVIOUS_SHA256" "$previous" | shasum -a 256 -c -
+          bash Tests/Distribution/smoke-installed-app.sh candidate/WorkshopCat-local.dmg "$previous"
