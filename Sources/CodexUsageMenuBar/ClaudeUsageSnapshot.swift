@@ -76,6 +76,10 @@ struct ClaudeUsageSnapshot: Codable, Equatable {
 
   static func storeStatusLine(_ data: Data, to url: URL, receivedAt: Date) throws {
     guard let snapshot = try parse(data, receivedAt: receivedAt) else { return }
+    try store(snapshot, to: url)
+  }
+
+  static func store(_ snapshot: Self, to url: URL = cacheURL) throws {
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700]

@@ -10,8 +10,12 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
   @Published private(set) var enabled = false
   @Published private(set) var lastReceivedAt: Date?
   @Published private var connectionCheckStartedAt: Date?
+  @Published private(set) var fetchError: String?
 
   private var refreshTimer: AnyCancellable?
+  private var fetchTask: Task<Void, Never>?
+  private var lastFetchAttempt: Date?
+  private static let fetchInterval: TimeInterval = 300
 
   var connectionCheck: ClaudeUsageConnectionCheck {
     ClaudeUsageConnectionCheck(startedAt: connectionCheckStartedAt, snapshot: snapshot)
@@ -19,6 +23,7 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
 
   func checkConnection() {
     if connectionCheck != .awaitingCapture { connectionCheckStartedAt = .now }
+    lastFetchAttempt = nil
     refresh()
   }
 
@@ -36,12 +41,21 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     } else if !enabled {
       resetConnectionCheck()
       refreshTimer = nil
+      fetchTask?.cancel()
+      fetchTask = nil
+      lastFetchAttempt = nil
+      fetchError = nil
       snapshot = nil
     }
   }
 
   func refresh() {
     guard enabled else { return }
+    applyCache()
+    fetchIfDue()
+  }
+
+  private func applyCache() {
     let capture = ClaudeUsageSnapshot.readLastCapture()
     let latest = capture?.active(at: .now)
     if snapshot != latest {
@@ -50,7 +64,24 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     if lastReceivedAt != capture?.receivedAt {
       lastReceivedAt = capture?.receivedAt
     }
+  }
 
+  private func fetchIfDue() {
+    guard fetchTask == nil else { return }
+    let now = Date.now
+    if let lastFetchAttempt, now.timeIntervalSince(lastFetchAttempt) < Self.fetchInterval { return }
+    lastFetchAttempt = now
+    fetchTask = Task {
+      do {
+        let fetched = try await ClaudeOAuthUsage.fetch()
+        try ClaudeUsageSnapshot.store(fetched)
+        fetchError = nil
+      } catch {
+        fetchError = ClaudeOAuthUsage.message(for: error)
+      }
+      fetchTask = nil
+      applyCache()
+    }
   }
 }
 
@@ -76,6 +107,12 @@ struct ClaudeUsagePopover: View {
       } else {
         Text("Claude Code 상태줄을 연결하면 사용량이 표시됩니다. 연결한 뒤 Claude Code에서 응답을 한 번 받아 주세요.")
           .foregroundStyle(.secondary)
+      }
+
+      if let fetchError = menu.fetchError {
+        Text(fetchError)
+          .font(.caption)
+          .foregroundStyle(.orange)
       }
 
       HStack {

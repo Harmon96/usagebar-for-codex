@@ -169,7 +169,7 @@ Hermes Agent는 세션별 누적 사용량을 저장합니다. 추적을 켜기 
 
 ## Claude Code 사용량 추가
 
-Claude Code가 상태줄에 5시간·주간 한도를 전달하는 계정에서 사용할 수 있습니다. [Claude Code 상태줄 문서](https://code.claude.com/docs/en/statusline)
+Claude Code에 로그인되어 있으면 앱이 5시간·주간 한도를 자동으로 조회합니다. Claude Code 상태줄로 값을 받는 방법도 대안으로 남아 있습니다. [Claude Code 상태줄 문서](https://code.claude.com/docs/en/statusline)
 
 1. 작업실 고양이에서 **도구 연결 안내**를 열고 **Claude 사용량 켜기**를 누릅니다.
 2. **상태줄 설정 복사**를 누릅니다. 복사한 JSON에는 실행 중인 앱의 실제 경로가 들어 있습니다.
@@ -217,9 +217,10 @@ Claude Code가 사용량을 보내면 앱에 마지막 수신 시각이 표시�
 ## 개인정보 및 로컬 데이터
 
 - 앱 자체 telemetry, analytics, 광고 SDK 또는 원격 로그 전송은 없습니다.
-- 앱 자체는 외부 API에 직접 요청하지 않습니다. Codex CLI는 기존 로그인 상태로 사용량을 조회하며, Claude Code는 상태줄 입력으로 사용량을 전달합니다.
+- Codex CLI는 기존 로그인 상태로 사용량을 조회합니다. Claude 사용량은 두 방법 중 최신 값을 씁니다. Claude Code 상태줄 입력을 받거나, Claude Code 로그인 토큰으로 `api.anthropic.com`의 사용량 엔드포인트를 5분마다 직접 조회합니다. 이 엔드포인트는 공식 문서가 없어 변경되면 조회가 실패하며, 그때는 마지막 값을 유지하고 사유를 표시합니다.
 - Claude 연동은 두 기간의 사용률·리셋 시각과 마지막 수신 시각만 로컬 Application Support에 저장합니다.
-- Codex 인증 파일, 브라우저 쿠키, Keychain 항목 또는 API 키를 직접 조회하거나 자체 저장하지 않습니다.
+- Claude 사용량 조회를 위해 Keychain의 `Claude Code-credentials` 항목에서 Claude Code 로그인 토큰을 읽습니다. 토큰은 요청 중 메모리에서만 쓰고 파일이나 로그에 저장하지 않습니다. macOS가 접근을 허용해 달라고 물을 수 있습니다.
+- Codex 인증 파일, 브라우저 쿠키 또는 API 키를 직접 조회하거나 자체 저장하지 않습니다.
 - 원본 app-server 응답은 디스크에 기록하지 않습니다.
 - Codex 하위 프로세스에는 현재 프로세스 환경이 전달되므로 공식 Codex CLI를 신뢰할 수 있는 경로에 설치해 사용해야 합니다.
 - UI 설정과 마지막 정상 Codex 한도는 macOS `UserDefaults`에 저장합니다. 고양이 이름과 성장 상태, 로컬 사용량 집계는 별도 SQLite 파일에 저장합니다.
