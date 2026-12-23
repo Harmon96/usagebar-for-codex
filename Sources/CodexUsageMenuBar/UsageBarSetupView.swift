@@ -12,6 +12,8 @@ struct UsageBarSetupView: View {
   let claudeLastReceivedAt: Date?
   let onSetCodexExecutablePath: (String?) -> Bool
   let onRefreshCodex: () -> Void
+  let claudeNeedsKeychainAccess: Bool
+  let onAuthorizeClaudeKeychain: () -> Void
   let onCheckClaude: () -> Void
   let onEnableClaude: () -> Void
   let onCopyClaudeCommand: () -> Bool
@@ -154,11 +156,16 @@ struct UsageBarSetupView: View {
               .font(.caption)
               .foregroundStyle(.secondary)
           }
-          if claudeCheck == .awaitingCapture {
-            Text("Claude Code에서 응답을 한 번 받아 주세요. 상태줄에 5시간 또는 주간 한도를 제공하는 계정이 필요합니다.")
+          if claudeNeedsKeychainAccess {
+            Text("Claude 자동 조회에 키체인 접근 권한이 필요합니다. macOS 창에서 ‘항상 허용’을 선택하면 권한이 저장됩니다.")
+              .fixedSize(horizontal: false, vertical: true)
+            Button("키체인 접근 허용", action: onAuthorizeClaudeKeychain)
+              .accessibilityIdentifier("usagebar.setup.authorizeClaudeKeychain")
+          } else if claudeCheck == .awaitingCapture {
+            Text("자동 조회 결과를 기다리고 있습니다. 상태줄로 연결했다면 Claude Code에서 응답을 한 번 받아 주세요.")
               .fixedSize(horizontal: false, vertical: true)
           } else if claudeCheck == .notStarted {
-            Text("복사한 상태줄 설정을 Claude Code에 적용한 뒤 연결 확인을 시작하세요. 기존 상태줄이 있다면 아래 ‘상태줄 직접 설정’을 확인하세요.")
+            Text("‘연결 확인 시작’을 누르면 사용량을 다시 조회합니다. 상태줄로 연결하려면 아래 ‘상태줄 직접 설정’을 확인하세요.")
               .fixedSize(horizontal: false, vertical: true)
           }
           HStack {

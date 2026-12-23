@@ -10,7 +10,7 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
   @Published private(set) var enabled = false
   @Published private(set) var lastReceivedAt: Date?
   @Published private var connectionCheckStartedAt: Date?
-  @Published private(set) var fetchError: String?
+  @Published private var fetchFailure: Error?
 
   private var refreshTimer: AnyCancellable?
   private var fetchTask: Task<Void, Never>?
@@ -19,6 +19,21 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
 
   var connectionCheck: ClaudeUsageConnectionCheck {
     ClaudeUsageConnectionCheck(startedAt: connectionCheckStartedAt, snapshot: snapshot)
+  }
+
+  var fetchError: String? { fetchFailure.map(ClaudeOAuthUsage.message) }
+
+  var needsKeychainAccess: Bool {
+    (fetchFailure as? ClaudeOAuthUsage.Failure) == .keychainAccessRequired
+  }
+
+  func authorizeKeychain() {
+    guard enabled, needsKeychainAccess else { return }
+    fetchTask?.cancel()
+    fetchTask = nil
+    fetchFailure = nil
+    lastFetchAttempt = nil
+    fetchIfDue(allowKeychainPrompt: true)
   }
 
   func checkConnection() {
@@ -44,7 +59,7 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
       fetchTask?.cancel()
       fetchTask = nil
       lastFetchAttempt = nil
-      fetchError = nil
+      fetchFailure = nil
       snapshot = nil
     }
   }
@@ -66,7 +81,7 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     }
   }
 
-  private func fetchIfDue() {
+  private func fetchIfDue(allowKeychainPrompt: Bool = false) {
     guard fetchTask == nil else { return }
     let now = Date.now
     if let lastFetchAttempt, now.timeIntervalSince(lastFetchAttempt) < Self.fetchInterval { return }
@@ -74,13 +89,13 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     fetchTask = Task {
       guard !Task.isCancelled else { return }
       do {
-        let fetched = try await ClaudeOAuthUsage.fetch()
+        let fetched = try await ClaudeOAuthUsage.fetch(allowKeychainPrompt: allowKeychainPrompt)
         guard !Task.isCancelled else { return }
         try ClaudeUsageSnapshot.store(fetched)
-        fetchError = nil
+        fetchFailure = nil
       } catch {
         guard !Task.isCancelled else { return }
-        fetchError = ClaudeOAuthUsage.message(for: error)
+        fetchFailure = error
       }
       fetchTask = nil
       applyCache()
@@ -107,8 +122,8 @@ struct ClaudeUsagePopover: View {
         Text("수신 \(snapshot.receivedAt.formatted(date: .abbreviated, time: .shortened))")
           .font(.caption)
           .foregroundStyle(.secondary)
-      } else {
-        Text("Claude Code 상태줄을 연결하면 사용량이 표시됩니다. 연결한 뒤 Claude Code에서 응답을 한 번 받아 주세요.")
+      } else if menu.fetchError == nil {
+        Text("Claude Code 사용량을 기다리는 중입니다.")
           .foregroundStyle(.secondary)
       }
 
@@ -116,6 +131,10 @@ struct ClaudeUsagePopover: View {
         Text(fetchError)
           .font(.caption)
           .foregroundStyle(.orange)
+      }
+
+      if menu.needsKeychainAccess {
+        Button("키체인 접근 허용", action: menu.authorizeKeychain)
       }
 
       HStack {

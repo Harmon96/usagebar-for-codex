@@ -7,6 +7,7 @@ import Security
 enum ClaudeOAuthUsage {
   enum Failure: Error, Equatable {
     case credentialsUnavailable
+    case keychainAccessRequired
     case http(Int)
     case malformedResponse
   }
@@ -32,6 +33,8 @@ enum ClaudeOAuthUsage {
     switch error as? Failure {
     case .credentialsUnavailable:
       return "Claude Code 로그인 정보를 찾지 못했습니다. Claude Code에 로그인한 뒤 다시 시도하세요."
+    case .keychainAccessRequired:
+      return "Claude 자동 조회에 키체인 접근 권한이 필요합니다."
     case .http(let code) where code == 401 || code == 403:
       return "Claude 로그인이 만료되었거나 권한이 없습니다. Claude Code를 한 번 실행해 주세요."
     case .http(let code):
@@ -43,8 +46,9 @@ enum ClaudeOAuthUsage {
     }
   }
 
-  static func fetch(now: Date = .now) async throws -> ClaudeUsageSnapshot {
-    let token = try readAccessToken()
+  static func fetch(now: Date = .now, allowKeychainPrompt: Bool = false) async throws -> ClaudeUsageSnapshot {
+    let token = try await Keychain.shared.readAccessToken(allowPrompt: allowKeychainPrompt)
+    try Task.checkCancellation()
     var request = URLRequest(url: endpoint, timeoutInterval: 15)
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
@@ -87,21 +91,44 @@ enum ClaudeOAuthUsage {
     return fractional.date(from: text)
   }
 
-  static func readAccessToken() throws -> String {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: keychainService,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne,
-    ]
-    var item: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-      let data = item as? Data,
-      let credentials = try? JSONDecoder().decode(Credentials.self, from: data),
-      let token = credentials.claudeAiOauth?.accessToken, !token.isEmpty
-    else {
-      throw Failure.credentialsUnavailable
+  private actor Keychain {
+    static let shared = Keychain()
+
+    func readAccessToken(allowPrompt: Bool) throws -> String {
+      try Task.checkCancellation()
+      // Claude Code uses the file-based login keychain. Serialize lookups while
+      // temporarily suppressing this process's legacy Keychain dialogs.
+      var previousInteraction = DarwinBoolean(false)
+      if !allowPrompt {
+        guard SecKeychainGetUserInteractionAllowed(&previousInteraction) == errSecSuccess,
+          SecKeychainSetUserInteractionAllowed(false) == errSecSuccess
+        else { throw Failure.keychainAccessRequired }
+      }
+      defer {
+        if !allowPrompt { _ = SecKeychainSetUserInteractionAllowed(previousInteraction.boolValue) }
+      }
+
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: keychainService,
+        kSecReturnData as String: true,
+        kSecMatchLimit as String: kSecMatchLimitOne,
+      ]
+      var item: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &item)
+      switch status {
+      case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
+        throw Failure.keychainAccessRequired
+      default:
+        break
+      }
+      guard status == errSecSuccess, let data = item as? Data,
+        let credentials = try? JSONDecoder().decode(Credentials.self, from: data),
+        let token = credentials.claudeAiOauth?.accessToken, !token.isEmpty
+      else {
+        throw Failure.credentialsUnavailable
+      }
+      return token
     }
-    return token
   }
 }

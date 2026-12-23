@@ -1811,7 +1811,7 @@ private struct UsageBarSetupContent: View {
     if claudeCheck == .awaitingCapture { return "새 사용량 수신 대기 중" }
     guard let snapshot = claudeMenu.snapshot?.active(at: .now),
       let window = snapshot.sevenDay ?? snapshot.fiveHour
-    else { return "상태줄에서 사용량을 기다리는 중" }
+    else { return "Claude 사용량을 기다리는 중" }
     let period = snapshot.sevenDay == nil ? "5시간" : "주간"
     let label = claudeCheck == .verified ? "수신 확인됨" : "저장된 기록"
     return "\(label) · \(period) \(window.remainingPercentage)% 남음"
@@ -1831,6 +1831,8 @@ private struct UsageBarSetupContent: View {
       claudeCheck: claudeMenu.connectionCheck, claudeLastReceivedAt: claudeMenu.lastReceivedAt,
       onSetCodexExecutablePath: setCodexExecutablePath,
       onRefreshCodex: { usageStore.refreshUsage() },
+      claudeNeedsKeychainAccess: claudeMenu.needsKeychainAccess,
+      onAuthorizeClaudeKeychain: claudeMenu.authorizeKeychain,
       onCheckClaude: claudeMenu.checkConnection,
       onEnableClaude: onEnableClaude,
       onCopyClaudeCommand: {
