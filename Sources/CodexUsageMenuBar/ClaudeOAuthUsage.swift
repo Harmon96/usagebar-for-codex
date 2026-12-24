@@ -47,7 +47,7 @@ enum ClaudeOAuthUsage {
   }
 
   static func fetch(now: Date = .now, allowKeychainPrompt: Bool = false) async throws -> ClaudeUsageSnapshot {
-    let token = try await Keychain.shared.readAccessToken(allowPrompt: allowKeychainPrompt)
+    let token = try await readAccessToken(allowPrompt: allowKeychainPrompt)
     try Task.checkCancellation()
     var request = URLRequest(url: endpoint, timeoutInterval: 15)
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -91,44 +91,58 @@ enum ClaudeOAuthUsage {
     return fractional.date(from: text)
   }
 
-  private actor Keychain {
-    static let shared = Keychain()
-
-    func readAccessToken(allowPrompt: Bool) throws -> String {
-      try Task.checkCancellation()
-      // Claude Code uses the file-based login keychain. Serialize lookups while
-      // temporarily suppressing this process's legacy Keychain dialogs.
-      var previousInteraction = DarwinBoolean(false)
-      if !allowPrompt {
-        guard SecKeychainGetUserInteractionAllowed(&previousInteraction) == errSecSuccess,
-          SecKeychainSetUserInteractionAllowed(false) == errSecSuccess
-        else { throw Failure.keychainAccessRequired }
+  // Claude Code가 토큰을 갱신하면 다른 앱에 준 키체인 허용은 사라지고 Apple 도구의 권한만 남는다.
+  // 그래서 Claude Code와 같은 /usr/bin/security로 읽는다.
+  private static func readAccessToken(allowPrompt: Bool) async throws -> String {
+    try Task.checkCancellation()
+    // 잠긴 키체인을 읽으면 macOS가 암호 창을 띄우므로 자동 조회에서는 읽지 않는다.
+    guard allowPrompt || defaultKeychainIsUnlocked() else { throw Failure.keychainAccessRequired }
+    let result = try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .utility).async {
+        continuation.resume(with: Result { try runSecurityTool(timeout: allowPrompt ? 120 : 10) })
       }
-      defer {
-        if !allowPrompt { _ = SecKeychainSetUserInteractionAllowed(previousInteraction.boolValue) }
-      }
-
-      let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: keychainService,
-        kSecReturnData as String: true,
-        kSecMatchLimit as String: kSecMatchLimitOne,
-      ]
-      var item: CFTypeRef?
-      let status = SecItemCopyMatching(query as CFDictionary, &item)
-      switch status {
-      case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
-        throw Failure.keychainAccessRequired
-      default:
-        break
-      }
-      guard status == errSecSuccess, let data = item as? Data,
-        let credentials = try? JSONDecoder().decode(Credentials.self, from: data),
-        let token = credentials.claudeAiOauth?.accessToken, !token.isEmpty
-      else {
-        throw Failure.credentialsUnavailable
-      }
-      return token
     }
+    return try accessToken(exitStatus: result.exitStatus, output: result.output)
+  }
+
+  private static func defaultKeychainIsUnlocked() -> Bool {
+    var status = SecKeychainStatus()
+    return SecKeychainGetStatus(nil, &status) == errSecSuccess && status & kSecUnlockStateStatus != 0
+  }
+
+  private static func runSecurityTool(timeout: TimeInterval) throws -> (exitStatus: Int32, output: Data) {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+    process.arguments = ["find-generic-password", "-s", keychainService, "-w"]
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let timeoutTask = DispatchWorkItem { process.terminate() }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutTask)
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    timeoutTask.cancel()
+    return (process.terminationStatus, data)
+  }
+
+  static func accessToken(exitStatus: Int32, output: Data) throws -> String {
+    // security는 errSecItemNotFound(-25300)의 하위 8비트인 44로 종료한다.
+    if exitStatus == 44 { throw Failure.credentialsUnavailable }
+    guard exitStatus == 0 else { throw Failure.keychainAccessRequired }
+    let text = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    // 값에 ASCII가 아닌 문자가 있으면 security는 16진수로 출력한다.
+    let json = hexDecoded(text) ?? Data(text.utf8)
+    guard let credentials = try? JSONDecoder().decode(Credentials.self, from: json),
+      let token = credentials.claudeAiOauth?.accessToken, !token.isEmpty
+    else { throw Failure.credentialsUnavailable }
+    return token
+  }
+
+  private static func hexDecoded(_ text: String) -> Data? {
+    let digits = text.utf8.compactMap { Character(UnicodeScalar($0)).hexDigitValue }
+    guard !digits.isEmpty, digits.count == text.utf8.count, digits.count.isMultiple(of: 2) else { return nil }
+    return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(digits[$0] << 4 | digits[$0 + 1]) })
   }
 }

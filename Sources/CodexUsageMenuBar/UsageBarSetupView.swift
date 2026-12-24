@@ -157,7 +157,7 @@ struct UsageBarSetupView: View {
               .foregroundStyle(.secondary)
           }
           if claudeNeedsKeychainAccess {
-            Text("Claude 자동 조회에 키체인 접근 권한이 필요합니다. macOS 창에서 ‘항상 허용’을 선택하면 권한이 저장됩니다.")
+            Text("Claude 자동 조회에 키체인 접근 권한이 필요합니다. 로그인 키체인이 잠겨 있습니다. 버튼을 눌러 잠금을 풀어 주세요.")
               .fixedSize(horizontal: false, vertical: true)
             Button("키체인 접근 허용", action: onAuthorizeClaudeKeychain)
               .accessibilityIdentifier("usagebar.setup.authorizeClaudeKeychain")

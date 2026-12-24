@@ -69,4 +69,26 @@ struct ClaudeOAuthUsageTests {
     ]
     #expect(messages.allSatisfy { !$0.isEmpty && !$0.contains("Bearer") })
   }
+
+  @Test func readsAccessTokenFromSecurityToolOutput() throws {
+    let json = #"{"claudeAiOauth":{"accessToken":"test-token"},"mcpOAuth":{"메모":{}}}"#
+    let hex = json.utf8.map { String(format: "%02x", $0) }.joined()
+
+    #expect(try ClaudeOAuthUsage.accessToken(exitStatus: 0, output: Data("\(json)\n".utf8)) == "test-token")
+    #expect(try ClaudeOAuthUsage.accessToken(exitStatus: 0, output: Data("\(hex)\n".utf8)) == "test-token")
+  }
+
+  @Test func separatesMissingLoginFromDeniedKeychain() {
+    #expect(throws: ClaudeOAuthUsage.Failure.credentialsUnavailable) {
+      try ClaudeOAuthUsage.accessToken(exitStatus: 44, output: Data())
+    }
+    #expect(throws: ClaudeOAuthUsage.Failure.credentialsUnavailable) {
+      try ClaudeOAuthUsage.accessToken(exitStatus: 0, output: Data("{}\n".utf8))
+    }
+    for status: Int32 in [15, 36, 51, 128] {
+      #expect(throws: ClaudeOAuthUsage.Failure.keychainAccessRequired) {
+        try ClaudeOAuthUsage.accessToken(exitStatus: status, output: Data())
+      }
+    }
+  }
 }
