@@ -14,6 +14,9 @@ expected_digest="$3"
 [[ "$expected_digest" =~ ^[0-9a-f]{64}$ ]] || fail "Expected the verified candidate's SHA-256 digest."
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Expected the verified candidate's commit SHA."
 
+notes="$(cd "$(dirname "$0")/.." && pwd)/docs/releases/$release_tag.md"
+if [[ -f "$notes" ]]; then notes_options=(--notes-file "$notes"); else notes_options=(--generate-notes); fi
+
 cd "$candidate_dir"
 image=WorkshopCat.dmg
 checksum="$image.sha256"
@@ -33,7 +36,8 @@ verify_tag() {
 verify_tag
 
 if ! release="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json databaseId,isDraft 2>/dev/null)"; then
-  gh release create "$release_tag" "$image" "$checksum" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+  gh release create "$release_tag" "$image" "$checksum" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+    --title "작업실 고양이 $release_tag" "${notes_options[@]}"
   release="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json databaseId,isDraft)"
 fi
 release_id="$(jq -er '.databaseId | numbers' <<< "$release")"

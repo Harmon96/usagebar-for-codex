@@ -12,8 +12,10 @@ struct UsageBarSetupView: View {
   let claudeLastReceivedAt: Date?
   let onSetCodexExecutablePath: (String?) -> Bool
   let onRefreshCodex: () -> Void
-  let claudeNeedsKeychainAccess: Bool
-  let onAuthorizeClaudeKeychain: () -> Void
+  let claudeConnection: ClaudeStatusLineConnection.State
+  let claudeConnectionError: String?
+  let onConnectClaude: () -> Void
+  let onDisconnectClaude: () -> Void
   let onCheckClaude: () -> Void
   let onEnableClaude: () -> Void
   let onCopyClaudeCommand: () -> Bool
@@ -150,48 +152,44 @@ struct UsageBarSetupView: View {
       VStack(alignment: .leading, spacing: 9) {
         status(claudeStatus)
 
-        if claudeEnabled {
-          if let claudeLastReceivedAt {
-            Text("마지막 수신 \(claudeLastReceivedAt.formatted(date: .abbreviated, time: .shortened))")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-          if claudeNeedsKeychainAccess {
-            Text("Claude 자동 조회에 키체인 접근 권한이 필요합니다. 로그인 키체인이 잠겨 있습니다. 버튼을 눌러 잠금을 풀어 주세요.")
-              .fixedSize(horizontal: false, vertical: true)
-            Button("키체인 접근 허용", action: onAuthorizeClaudeKeychain)
-              .accessibilityIdentifier("usagebar.setup.authorizeClaudeKeychain")
-          } else if claudeCheck == .awaitingCapture {
-            Text("자동 조회 결과를 기다리고 있습니다. 상태줄로 연결했다면 Claude Code에서 응답을 한 번 받아 주세요.")
-              .fixedSize(horizontal: false, vertical: true)
-          } else if claudeCheck == .notStarted {
-            Text("‘연결 확인 시작’을 누르면 사용량을 다시 조회합니다. 상태줄로 연결하려면 아래 ‘상태줄 직접 설정’을 확인하세요.")
+        if claudeEnabled, let claudeLastReceivedAt {
+          Text("마지막 수신 \(claudeLastReceivedAt.formatted(date: .abbreviated, time: .shortened))")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        if !claudeConnection.isConnected {
+          Text("Claude Code 설정에 사용량을 전달하는 명령을 추가합니다. 쓰던 상태줄과 다른 설정은 그대로 유지됩니다.")
+            .fixedSize(horizontal: false, vertical: true)
+          Button(claudeConnection.connectTitle, action: onConnectClaude)
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("usagebar.setup.connectClaude")
+        } else if !claudeEnabled {
+          Button("Claude 사용량 켜기", action: onEnableClaude)
+            .accessibilityIdentifier("usagebar.setup.enableClaude")
+        } else {
+          if claudeCheck == .awaitingCapture {
+            Text("터미널에서 Claude Code에 메시지를 한 번 보내면 사용량이 표시됩니다.")
               .fixedSize(horizontal: false, vertical: true)
           }
           HStack {
-            Button(claudeSettingsCopied == true ? "상태줄 설정 복사됨" : "상태줄 설정 복사") {
-              claudeSettingsCopied = onCopyClaudeCommand()
-              if claudeSettingsCopied == true { setupRequestCopied = nil }
-            }
-            .accessibilityIdentifier("usagebar.setup.copyClaude")
             Button(claudeCheckButtonTitle, action: onCheckClaude)
               .accessibilityIdentifier("usagebar.setup.refreshClaude")
+            if claudeConnection == .connected {
+              Button("연결 해제", action: onDisconnectClaude)
+                .accessibilityIdentifier("usagebar.setup.disconnectClaude")
+            }
           }
-          if claudeSettingsCopied == false {
-            Text("상태줄 설정을 복사하지 못했습니다.")
-              .font(.caption)
-              .foregroundStyle(.red)
-          }
-          claudeManualSettings
-        } else {
-          Button("Claude 사용량 켜기", action: onEnableClaude)
-            .accessibilityIdentifier("usagebar.setup.enableClaude")
-          Link("Claude Code 설치 안내", destination: URL(string: "https://code.claude.com/docs/en/quickstart")!)
-          Text("메뉴바에 Claude 항목이 추가되고, Claude Code 사용량이 고양이 성장에 반영됩니다.")
+        }
+        if let claudeConnectionError {
+          Text(claudeConnectionError)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
         }
+        if !claudeConnection.isConnected {
+          Link("Claude Code 설치 안내", destination: URL(string: "https://code.claude.com/docs/en/quickstart")!)
+        }
+        claudeManualSettings
       }
       .font(.callout)
       .padding(.top, 4)
@@ -213,6 +211,16 @@ struct UsageBarSetupView: View {
   private var claudeManualSettings: some View {
     DisclosureGroup("상태줄 직접 설정") {
       VStack(alignment: .leading, spacing: 7) {
+        Button(claudeSettingsCopied == true ? "상태줄 설정 복사됨" : "상태줄 설정 복사") {
+          claudeSettingsCopied = onCopyClaudeCommand()
+          if claudeSettingsCopied == true { setupRequestCopied = nil }
+        }
+        .accessibilityIdentifier("usagebar.setup.copyClaude")
+        if claudeSettingsCopied == false {
+          Text("상태줄 설정을 복사하지 못했습니다.")
+            .font(.caption)
+            .foregroundStyle(.red)
+        }
         Text(
           "사용할 Claude Code 세션에서 `/status`를 실행해 불러온 설정을 확인하세요. 사용자 설정은 기본적으로 `~/.claude/settings.json`에 있고, `CLAUDE_CONFIG_DIR`을 쓰면 해당 폴더의 `settings.json`을 확인하세요."
         )

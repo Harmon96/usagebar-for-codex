@@ -1806,6 +1806,7 @@ private struct UsageBarSetupContent: View {
   }
 
   private var claudeStatus: String {
+    guard claudeMenu.connectionState.isConnected || claudeMenu.snapshot != nil else { return "연결 전" }
     guard claudeEnabled else { return "메뉴바 표시 꺼짐" }
     let claudeCheck = claudeMenu.connectionCheck
     if claudeCheck == .awaitingCapture { return "새 사용량 수신 대기 중" }
@@ -1831,8 +1832,12 @@ private struct UsageBarSetupContent: View {
       claudeCheck: claudeMenu.connectionCheck, claudeLastReceivedAt: claudeMenu.lastReceivedAt,
       onSetCodexExecutablePath: setCodexExecutablePath,
       onRefreshCodex: { usageStore.refreshUsage() },
-      claudeNeedsKeychainAccess: claudeMenu.needsKeychainAccess,
-      onAuthorizeClaudeKeychain: claudeMenu.authorizeKeychain,
+      claudeConnection: claudeMenu.connectionState, claudeConnectionError: claudeMenu.connectionError,
+      onConnectClaude: {
+        onEnableClaude()
+        claudeMenu.connect()
+      },
+      onDisconnectClaude: claudeMenu.disconnect,
       onCheckClaude: claudeMenu.checkConnection,
       onEnableClaude: onEnableClaude,
       onCopyClaudeCommand: {

@@ -7,7 +7,7 @@ struct ClaudeUsageConnectionCheckTests {
   private let checkStartedAt = Date(timeIntervalSince1970: 1_800_000_000)
 
   @Test @MainActor func openingANewSetupSessionClearsTheExistingCheck() {
-    let menu = ClaudeUsageMenu()
+    let menu = ClaudeUsageMenu(connection: nil)
     #expect(menu.connectionCheck == .notStarted)
 
     menu.checkConnection()
