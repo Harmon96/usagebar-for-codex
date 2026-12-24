@@ -10,40 +10,71 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
   @Published private(set) var enabled = false
   @Published private(set) var lastReceivedAt: Date?
   @Published private var connectionCheckStartedAt: Date?
-  @Published private var fetchFailure: Error?
+  @Published private(set) var connectionState = ClaudeStatusLineConnection.State.notConnected
+  @Published private(set) var connectionError: String?
 
   private var refreshTimer: AnyCancellable?
-  private var fetchTask: Task<Void, Never>?
-  private var lastFetchAttempt: Date?
-  private static let fetchInterval: TimeInterval = 300
+  private var captureWait: Task<Void, Never>?
+  private let connection: ClaudeStatusLineConnection?
+
+  init(connection: ClaudeStatusLineConnection? = .current) {
+    self.connection = connection
+  }
 
   var connectionCheck: ClaudeUsageConnectionCheck {
     ClaudeUsageConnectionCheck(startedAt: connectionCheckStartedAt, snapshot: snapshot)
   }
 
-  var fetchError: String? { fetchFailure.map(ClaudeOAuthUsage.message) }
-
-  var needsKeychainAccess: Bool {
-    (fetchFailure as? ClaudeOAuthUsage.Failure) == .keychainAccessRequired
+  func connect() {
+    // 설정을 저장하면 실행 중인 Claude Code가 바로 값을 보낼 수 있으므로 저장 전에 확인을 시작한다.
+    connectionCheckStartedAt = .now
+    guard change({ try $0.connect() }) else {
+      connectionCheckStartedAt = nil
+      return
+    }
+    waitForCapture()
   }
 
-  func authorizeKeychain() {
-    guard enabled, needsKeychainAccess else { return }
-    fetchTask?.cancel()
-    fetchTask = nil
-    fetchFailure = nil
-    lastFetchAttempt = nil
-    fetchIfDue(allowKeychainPrompt: true)
+  func disconnect() {
+    guard change({ try $0.disconnect() }) else { return }
+    resetConnectionCheck()
   }
 
   func checkConnection() {
     if connectionCheck != .awaitingCapture { connectionCheckStartedAt = .now }
-    lastFetchAttempt = nil
     refresh()
+    waitForCapture()
+  }
+
+  private func change(_ edit: (ClaudeStatusLineConnection) throws -> Void) -> Bool {
+    guard let connection else { return false }
+    defer { connectionState = connection.state() }
+    do {
+      try edit(connection)
+      connectionError = nil
+      return true
+    } catch {
+      connectionError = ClaudeStatusLineConnection.message(for: error)
+      return false
+    }
+  }
+
+  // 연결 직후에는 평소 주기를 기다리지 않고 첫 수신을 바로 보여준다.
+  private func waitForCapture() {
+    captureWait?.cancel()
+    captureWait = Task { [weak self] in
+      for _ in 0..<300 {
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled, let self, self.enabled, self.connectionCheck == .awaitingCapture else { return }
+        self.applyCache()
+      }
+    }
   }
 
   func resetConnectionCheck() {
+    captureWait?.cancel()
     if connectionCheckStartedAt != nil { connectionCheckStartedAt = nil }
+    if connectionError != nil { connectionError = nil }
   }
 
   func setEnabled(_ enabled: Bool) {
@@ -56,18 +87,14 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
     } else if !enabled {
       resetConnectionCheck()
       refreshTimer = nil
-      fetchTask?.cancel()
-      fetchTask = nil
-      lastFetchAttempt = nil
-      fetchFailure = nil
       snapshot = nil
     }
   }
 
   func refresh() {
+    if let state = connection?.state(), connectionState != state { connectionState = state }
     guard enabled else { return }
     applyCache()
-    fetchIfDue()
   }
 
   private func applyCache() {
@@ -80,32 +107,15 @@ final class ClaudeUsageMenu: NSObject, ObservableObject, NSPopoverDelegate {
       lastReceivedAt = capture?.receivedAt
     }
   }
+}
 
-  private func fetchIfDue(allowKeychainPrompt: Bool = false) {
-    guard fetchTask == nil else { return }
-    let now = Date.now
-    if let lastFetchAttempt, now.timeIntervalSince(lastFetchAttempt) < Self.fetchInterval { return }
-    lastFetchAttempt = now
-    fetchTask = Task {
-      guard !Task.isCancelled else { return }
-      do {
-        let fetched = try await ClaudeOAuthUsage.fetch(allowKeychainPrompt: allowKeychainPrompt)
-        guard !Task.isCancelled else { return }
-        try ClaudeUsageSnapshot.store(fetched)
-        fetchFailure = nil
-      } catch {
-        guard !Task.isCancelled else { return }
-        fetchFailure = error
-      }
-      fetchTask = nil
-      applyCache()
-    }
-  }
+extension ClaudeStatusLineConnection.State {
+  var isConnected: Bool { self == .connected || self == .connectedManually }
+  var connectTitle: String { self == .needsUpdate ? "Claude Code 다시 연결하기" : "Claude Code 연결하기" }
 }
 
 struct ClaudeUsagePopover: View {
   @ObservedObject var menu: ClaudeUsageMenu
-  @State private var copiedCommand = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -122,29 +132,22 @@ struct ClaudeUsagePopover: View {
         Text("수신 \(snapshot.receivedAt.formatted(date: .abbreviated, time: .shortened))")
           .font(.caption)
           .foregroundStyle(.secondary)
-      } else if menu.fetchError == nil {
+      } else if menu.connectionState.isConnected {
         Text("Claude Code 사용량을 기다리는 중입니다.")
           .foregroundStyle(.secondary)
       }
 
-      if let fetchError = menu.fetchError {
-        Text(fetchError)
+      if let error = menu.connectionError {
+        Text(error)
           .font(.caption)
           .foregroundStyle(.orange)
-      }
-
-      if menu.needsKeychainAccess {
-        Button("키체인 접근 허용", action: menu.authorizeKeychain)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       HStack {
-        if let executable = Bundle.main.executableURL {
-          Button(copiedCommand ? "복사됨" : "상태줄 명령 복사") {
-            NSPasteboard.general.clearContents()
-            copiedCommand = NSPasteboard.general.setString(
-              ClaudeUsageSnapshot.statusLineCommand(executable: executable), forType: .string
-            )
-          }
+        // 직접 만든 래퍼 파일로 값이 들어오고 있다면 연결을 권하지 않는다.
+        if menu.connectionState == .needsUpdate || (menu.connectionState == .notConnected && menu.snapshot == nil) {
+          Button(menu.connectionState.connectTitle, action: menu.connect)
         }
         Spacer()
         Link("Usage 열기", destination: URL(string: "https://claude.ai/settings/usage")!)
