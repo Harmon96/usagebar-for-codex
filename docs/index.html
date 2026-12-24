@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>작업실 고양이 · 코딩하는 동안 자라는 Mac 바탕화면 고양이</title>
+<meta name="description" content="Codex나 Claude Code를 쓴 만큼 Mac 바탕화면의 고양이가 자랍니다. 고양이 105종을 모으고, 메뉴바에서 남은 사용량도 확인하세요.">
+<link rel="canonical" href="https://harmon96.github.io/usagebar-for-codex/">
+<link rel="icon" href="site/icon.png">
+<meta name="theme-color" content="#d3e2df">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="작업실 고양이">
+<meta property="og:description" content="코딩하는 동안 Mac 바탕화면에서 고양이가 자랍니다.">
+<meta property="og:url" content="https://harmon96.github.io/usagebar-for-codex/">
+<meta property="og:image" content="https://harmon96.github.io/usagebar-for-codex/site/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root {
+    --ink: #35283a; --soft: #655a69; --wall: #d3e2df; --floor: #b9cdcb;
+    --paper: #f4f7f5; --line: #c9d5d2; --orange: #a94f18; --cell: 96px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); background: var(--paper); line-height: 1.65; word-break: keep-all;
+    font-family: -apple-system, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
+  }
+  .wrap { width: min(1040px, 100% - 40px); margin-inline: auto; }
+  h1, h2 { letter-spacing: -.035em; line-height: 1.2; text-wrap: balance; margin: 0; }
+  h1 { font-size: clamp(2.5rem, 7.5vw, 4.75rem); }
+  h2 { font-size: clamp(1.6rem, 4vw, 2.25rem); }
+  p { margin: 0; max-width: 36em; }
+  a { color: inherit; text-underline-offset: 4px; }
+  :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+
+  .hero { background: var(--wall); overflow: hidden; }
+  .hero .wrap { padding-top: clamp(28px, 5vw, 56px); }
+  .name { font-weight: 700; margin-bottom: clamp(36px, 7vw, 76px); }
+  .lead { font-size: 1.15rem; margin-top: 20px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+  .button {
+    font: inherit; font-weight: 700; padding: 13px 22px; border-radius: 10px; cursor: pointer;
+    border: 2px solid var(--ink); background: transparent; color: var(--ink); text-decoration: none;
+  }
+  .button.main { background: var(--ink); color: #fff; }
+  .button:hover { background: #4d3c54; border-color: #4d3c54; color: #fff; }
+  .note { font-size: .95rem; margin-top: 14px; }
+  .phone .on-mac { order: 2; }
+  .phone .button.main.on-mac { background: transparent; color: var(--ink); }
+  .phone .send { background: var(--ink); color: #fff; }
+
+  .room { position: relative; height: 210px; margin-top: 20px; }
+  .room::before { content: ""; position: absolute; inset: auto 0 0; height: 64px; background: var(--floor); }
+  .cat {
+    position: absolute; bottom: 26px; left: 0; width: 144px; height: 144px; padding: 0; border: 0;
+    background: url(site/ginger.png) 0 0 / 576px 1152px; image-rendering: pixelated; cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  section { padding-block: clamp(56px, 9vw, 104px); }
+  section + section { border-top: 1px solid var(--line); }
+  section p { margin-top: 14px; color: var(--soft); }
+
+  .growth { list-style: none; padding: 0; margin: 40px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .growth i {
+    display: block; width: var(--cell); height: var(--cell); image-rendering: pixelated;
+    background: url(site/growth.png) 0 0 / calc(var(--cell) * 3) var(--cell);
+  }
+  .growth li:nth-child(2) i { background-position-x: calc(var(--cell) * -1); }
+  .growth li:nth-child(3) i { background-position-x: calc(var(--cell) * -2); }
+  .growth strong { display: block; font-size: 1.15rem; margin-top: 12px; }
+  .growth span { color: var(--soft); }
+
+  .catalog { display: block; width: 100%; height: auto; margin-top: 36px; image-rendering: pixelated; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 64px; }
+
+  footer { border-top: 1px solid var(--line); padding-block: 36px 56px; font-size: .95rem; color: var(--soft); }
+  footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 16px; color: var(--ink); }
+
+  @media (max-width: 680px) {
+    :root { --cell: 72px; }
+    .pair { grid-template-columns: 1fr; }
+    .growth { gap: 12px; }
+    .catalog-frame { overflow-x: auto; margin-inline: -20px; padding-inline: 20px; }
+    .catalog { width: 720px; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="name">작업실 고양이</p>
+    <h1>코딩하는 동안<br>고양이가 자랍니다</h1>
+    <p class="lead">Codex나 Claude Code를 쓴 만큼 Mac 바탕화면의 고양이가 자랍니다.</p>
+    <div class="actions">
+      <a class="button main on-mac" href="https://github.com/Harmon96/usagebar-for-codex/releases/latest/download/WorkshopCat.dmg">Mac용 다운로드</a>
+      <button class="button send" type="button" id="send">Mac으로 링크 보내기</button>
+    </div>
+    <p class="note" id="note" role="status">무료 · macOS 15 이상 · Apple Silicon과 Intel</p>
+  </div>
+  <div class="room" id="room">
+    <button class="cat" id="cat" type="button" aria-label="고양이 쓰다듬기"></button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="wrap">
+      <h2>평소처럼 일하면 상자가 열립니다</h2>
+      <p>고양이는 앱을 설치한 뒤 새로 쓴 토큰으로 자랍니다. 다 자란 고양이는 도감에 남고 다음 상자가 찾아옵니다.</p>
+      <ol class="growth">
+        <li><i></i><strong>상자</strong><span>50만 토큰을 쓰면 열립니다</span></li>
+        <li><i></i><strong>새끼 고양이</strong><span>200만 토큰을 더 쓰면 자랍니다</span></li>
+        <li><i></i><strong>성묘</strong><span>500만 토큰을 더 쓰면 도감에 정착합니다</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>105종 중 누가 나올까요</h2>
+      <p>동네에서 보던 고양이부터 실제 품종, 판타지 고양이까지 있습니다. 그림자로 남겨 둔 세 마리는 합쳐서 0.1% 확률로 나옵니다.</p>
+      <div class="catalog-frame" tabindex="0" role="group" aria-label="고양이 도감 미리보기">
+        <img class="catalog" src="site/catalog.png" width="360" height="168" alt="픽셀 아트로 그린 고양이 105종. 세 종은 그림자만 보입니다.">
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap pair">
+      <div>
+        <h2>기다리는 동안 놀아 주세요</h2>
+        <p>쓰다듬으면 배를 보이고, 공을 던지면 쫓아갑니다. 밥과 물도 줄 수 있습니다. 가만히 두면 혼자 돌아다니다 몸을 말고 좁니다.</p>
+      </div>
+      <div>
+        <h2>남은 사용량은 메뉴바에</h2>
+        <p>Codex와 Claude Code의 잔여 한도를 메뉴바에서 바로 봅니다. 앱에는 광고나 사용자 분석 도구가 없습니다.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="관련 링크">
+      <a href="https://github.com/Harmon96/usagebar-for-codex#처음-시작하기">설치 안내</a>
+      <a href="https://github.com/Harmon96/usagebar-for-codex">소스 코드</a>
+      <a href="https://github.com/Harmon96/usagebar-for-codex/issues">의견 보내기</a>
+    </nav>
+    <p>독립적으로 개발한 앱입니다. OpenAI, Codex, Anthropic, Claude는 각 권리자의 상표입니다.</p>
+  </div>
+</footer>
+
+<script>
+  const page = 'https://harmon96.github.io/usagebar-for-codex/';
+  const touchDevice = /iPhone|iPad|Android/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  document.documentElement.classList.toggle('phone', touchDevice);
+
+  const note = document.getElementById('note');
+  const send = document.getElementById('send');
+  if (!touchDevice) send.textContent = '링크 복사';
+  send.addEventListener('click', async () => {
+    if (touchDevice && navigator.share) {
+      try { await navigator.share({ title: '작업실 고양이', url: page }); } catch {}
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(page);
+      note.textContent = '링크를 복사했습니다.';
+    } catch {
+      note.textContent = page;
+    }
+  });
+
+  // 스프라이트 행 번호. 한 행에 4프레임이 있고, 원본은 왼쪽을 본다.
+  const rows = { idle: 0, walking: 1, petted: 2, rolling: 5, dozing: 6 };
+  const size = 144;
+  const cat = document.getElementById('cat');
+  const room = document.getElementById('room');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const span = () => Math.max(0, room.clientWidth - size);
+  let x = Math.max(12, Math.min(span(), (room.clientWidth - 1040) / 2));
+  let direction = 1, pose = 'idle', until = 1200, frame = 0, elapsed = 0, last = 0;
+
+  function paint() {
+    cat.style.backgroundPosition = `${-frame * size}px ${-rows[pose] * size}px`;
+    cat.style.transform = `translateX(${Math.round(x)}px) scaleX(${-direction})`;
+  }
+  function change(next, duration) { pose = next; until = duration; elapsed = 0; frame = 0; }
+  function tick(now) {
+    const delta = Math.min(64, now - last); last = now;
+    elapsed += delta;
+    if (!still.matches) {
+      frame = Math.floor(elapsed / (pose === 'walking' ? 140 : 300)) % 4;
+      if (pose === 'walking') {
+        x += direction * delta * .06;
+        if (x >= span()) direction = -1;
+        if (x <= 0) direction = 1;
+      }
+      x = Math.max(0, Math.min(x, span()));
+    }
+    if (elapsed > until) {
+      if (still.matches || pose !== 'idle') change('idle', 1800);
+      else change(Math.random() < .75 ? 'walking' : 'dozing', 4200);
+    }
+    paint();
+    requestAnimationFrame(tick);
+  }
+  cat.addEventListener('click', () => change(pose === 'petted' ? 'rolling' : 'petted', 1800));
+  paint();
+  requestAnimationFrame((now) => { last = now; tick(now); });
+</script>
+</body>
+</html>
