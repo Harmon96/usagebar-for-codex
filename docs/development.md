@@ -97,7 +97,7 @@ zsh ./scripts/build-dmg.sh --release \
 
 ### GitHub 정식 배포
 
-[macOS release 워크플로](../.github/workflows/release.yml)는 `main`에서 수동으로 실행합니다. 검증한 변경이 반영된 `main` 커밋에 `vX.Y.Z` 태그를 푸시한 뒤 브랜치에서 `main`을 선택하세요. 서명과 공증을 마친 같은 DMG를 Apple Silicon(macOS 26)과 Intel(macOS 15)에서 검증합니다. 기본값은 DMG와 SHA-256을 워크플로 실행 결과에 저장합니다. `publish`를 켜면 그 파일을 릴리스 초안에 올리고, GitHub가 받은 두 파일의 SHA-256이 모두 일치할 때 [GitHub Releases](https://github.com/Harmon96/usagebar-for-codex/releases)에 게시합니다.
+[macOS release 워크플로](../.github/workflows/release.yml)는 `main`에서 수동으로 실행합니다. 검증한 변경이 반영된 `main` 커밋에 `vX.Y.Z` 태그를 푸시한 뒤 브랜치에서 `main`을 선택하세요. 서명과 공증을 마친 같은 DMG를 Apple Silicon(macOS 26)과 Intel(macOS 15)에서 검증합니다. 기본값은 DMG와 SHA-256을 워크플로 실행 결과에 저장합니다. `publish`를 켜면 그 파일을 릴리스 초안에 올리고, GitHub가 받은 두 파일의 SHA-256이 모두 일치할 때 [GitHub Releases](https://github.com/Harmon96/usagebar-for-codex/releases)에 게시합니다. 릴리스 노트는 `docs/releases/vX.Y.Z.md`가 있으면 그 내용을 쓰고, 없으면 GitHub가 자동으로 만듭니다.
 
 GitHub 저장소의 `macos-release` 환경에 서명용 비밀값 `DEVELOPER_ID_P12_BASE64`와 `DEVELOPER_ID_P12_PASSWORD`, 공증용 비밀값 `NOTARY_API_KEY_BASE64`를 등록하세요. 서명 키는 Developer ID Application 인증서와 개인 키를 담은 P12입니다. 공증 키는 App Store Connect 팀 API 키의 P8 파일입니다. 두 파일을 Base64로 등록하고, 같은 환경에 변수 `NOTARY_API_KEY_ID`와 `NOTARY_API_ISSUER_ID`를 설정합니다.
 
@@ -147,6 +147,7 @@ bash Tests/Performance/run-collection-benchmark.sh HEAD
 │   ├── CodexUsageMenuBarApp.swift     # 앱 진입점과 한도 표시
 │   ├── UsageBarSetupView.swift       # 도구 연결 안내
 │   ├── ClaudeUsageSnapshot.swift    # Claude 상태줄과 캐시
+│   ├── ClaudeStatusLineConnection.swift # Claude Code 설정 연결과 해제
 │   ├── CatCollectionStore.swift     # 고양이 수집과 성장 상태
 │   ├── CatCatalog.swift             # 105종 도감
 │   ├── CatArt.swift                 # 고양이 픽셀 아트
